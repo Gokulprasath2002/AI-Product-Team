@@ -1,0 +1,11 @@
+deepagents
+langchain
+langchain-openai
+langgraph
+langsmith
+openpyxl
+python-dotenv
+fastapi
+uvicorn
+python-multipart
+langgraph-checkpoint-sqlite

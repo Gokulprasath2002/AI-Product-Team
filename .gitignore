@@ -1,0 +1,25 @@
+# Secrets: never commit. Copy .env.example to .env instead.
+.env
+.env.*
+!.env.example
+
+# Python
+venv/
+.venv/
+__pycache__/
+*.pyc
+
+# Agent memory (SQLite) and generated data
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.sqlite3
+*.db
+projects/
+logs/
+*.xlsx
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
