@@ -7,152 +7,251 @@
 <style>
   :root {
     --bg: #EEF2F7; --panel: #FFFFFF; --ink: #1E293B; --muted: #64748B; --line: #E2E8F0;
-    --accent: #4F46E5; --ok: #0D9488; --warn: #F59E0B;
+    --accent: #4F46E5; --ok: #0D9488; --warn: #F59E0B; --bad: #B91C1C;
     --font: system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, sans-serif;
     --code: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font-family: var(--font); }
-  body { display: grid; grid-template-columns: 1fr 400px; grid-template-rows: auto 1fr; height: 100vh; }
-  header { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; padding: 14px 24px;
+  body { display: grid; grid-template-columns: 1fr 410px; grid-template-rows: auto 1fr; height: 100vh; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  button { font: 600 13px var(--font); cursor: pointer; }
+  header { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; padding: 12px 24px;
            background: var(--panel); border-bottom: 1px solid var(--line); }
   .logo { width: 30px; height: 30px; border-radius: 8px; background: linear-gradient(135deg, #4F46E5, #0D9488);
           display: grid; place-items: center; color: #fff; font-weight: 700; font-size: 14px; }
   header h1 { margin: 0; font-size: 18px; font-weight: 650; }
   header p { margin: 0; color: var(--muted); font-size: 13px; }
-  #status { margin-left: auto; font-size: 13px; font-weight: 600; padding: 6px 12px; border-radius: 999px;
-            background: #F1F5F9; color: var(--muted); }
+  .pill { font-size: 13px; font-weight: 600; padding: 6px 12px; border-radius: 999px; background: #F1F5F9; color: var(--muted); }
+  #cost { margin-left: auto; font-family: var(--code); }
   #status.running { background: #EEF2FF; color: var(--accent); }
   #status.done { background: #CCFBF1; color: #115E59; }
   #status.error { background: #FEF3C7; color: #92400E; }
 
-  main { padding: 20px; overflow: hidden; display: flex; align-items: center; justify-content: center; }
-  canvas { width: 100%; max-height: 100%; aspect-ratio: 1120 / 720; border-radius: 16px;
+  main { padding: 14px 20px 20px; overflow: hidden; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  .tabs { display: flex; gap: 6px; align-items: center; }
+  .tabs [role=tab] { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 6px 14px; color: var(--muted); }
+  .tabs [role=tab][aria-selected=true] { background: var(--accent); border-color: var(--accent); color: #fff; }
+  #replayBar { margin-left: auto; display: none; gap: 6px; align-items: center; font-size: 13px; color: var(--muted); }
+  #replayBar select, #replayBar button { border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 5px 10px; }
+  .view { flex: 1; min-height: 0; display: none; }
+  .view.on { display: flex; }
+  #officeView { align-items: center; justify-content: center; }
+  canvas { width: 100%; max-height: 100%; aspect-ratio: 1120 / 720; border-radius: 16px; cursor: pointer;
            box-shadow: 0 10px 30px rgba(30, 41, 59, .12); background: #fff; }
 
-  aside { background: var(--panel); border-left: 1px solid var(--line); overflow-y: auto; padding: 18px;
-          display: flex; flex-direction: column; gap: 20px; }
-  h2 { margin: 0 0 10px; font-size: 13px; font-weight: 650; color: var(--muted); }
+  /* code tab */
+  #codeView { gap: 12px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; overflow: auto; }
+  #codeSide { width: 300px; flex: none; display: flex; flex-direction: column; gap: 12px; }
+  #codeSide .card { flex: 1; padding: 10px; }
+  #codeSide select { width: 100%; padding: 6px; border-radius: 8px; border: 1px solid var(--line); font: 13px var(--font); }
+  .list button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 5px 6px; border-radius: 6px;
+                 font: 12px var(--code); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .list button:hover, .list button.sel { background: #EEF2FF; }
+  .list small { color: var(--muted); }
+  #codeMain { flex: 1; min-width: 0; padding: 0; }
+  #codeTitle { position: sticky; top: 0; background: #F8FAFC; border-bottom: 1px solid var(--line); padding: 8px 14px; font: 600 13px var(--code); }
+  #codeText { margin: 0; padding: 14px; font: 12px/1.5 var(--code); white-space: pre; }
+  .add { background: #DCFCE7; display: inline-block; width: 100%; } .del { background: #FEE2E2; display: inline-block; width: 100%; }
 
-  #drop { border: 2px dashed #A5B4FC; border-radius: 14px; padding: 22px 16px; text-align: center; cursor: pointer;
-          background: #F8FAFF; transition: all .15s; }
-  #drop strong { display: block; font-size: 15px; margin-bottom: 4px; }
-  #drop span { font-size: 13px; color: var(--muted); }
-  #drop.over { border-color: var(--accent); background: #EEF2FF; transform: scale(1.01); }
-  #drop.disabled { opacity: .5; cursor: not-allowed; }
-  #msg { font-size: 13px; color: var(--muted); margin-top: 8px; min-height: 18px; }
-  #reportBtn { display: none; width: 100%; margin-top: 8px; border: 0; border-radius: 10px; padding: 10px; font: 600 14px var(--font);
-               background: var(--accent); color: #fff; cursor: pointer; }
+  /* burndown tab */
+  #burnView { flex-direction: column; gap: 12px; padding: 18px 22px; overflow: auto; }
+  #burnView h2 { font-size: 16px; color: var(--ink); margin: 0; }
+  .legend { display: flex; gap: 18px; font-size: 13px; color: var(--ink); }
+  .legend i { display: inline-block; width: 18px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 6px; }
+  #burnChart { position: relative; }
+  #burnChart svg { width: 100%; height: auto; display: block; }
+  #burnTip { position: absolute; pointer-events: none; background: #fff; border: 1px solid var(--line); border-radius: 8px;
+             padding: 6px 10px; font-size: 12px; box-shadow: 0 4px 12px rgba(15,23,42,.12); display: none; white-space: nowrap; }
+  details summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+  .grid { border-collapse: collapse; font-size: 12px; margin-top: 6px; }
+  .grid th, .grid td { text-align: left; padding: 4px 14px 4px 0; border-bottom: 1px solid #F1F5F9; }
+  .grid td.n { text-align: right; font-variant-numeric: tabular-nums; }
 
-  .proj { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 10px;
-          border-radius: 10px; cursor: pointer; border: 1px solid transparent; }
+  aside { background: var(--panel); border-left: 1px solid var(--line); overflow-y: auto; padding: 16px 18px;
+          display: flex; flex-direction: column; gap: 18px; }
+  h2 { margin: 0 0 8px; font-size: 13px; font-weight: 650; color: var(--muted); }
+  #drop { border: 2px dashed #A5B4FC; border-radius: 14px; padding: 18px 16px; text-align: center; cursor: pointer; background: #F8FAFF; width: 100%; }
+  #drop strong { display: block; font-size: 15px; margin-bottom: 4px; color: var(--ink); }
+  #drop span { font-size: 13px; color: var(--muted); font-weight: 400; }
+  #drop.over { border-color: var(--accent); background: #EEF2FF; }
+  #drop:disabled { opacity: .5; cursor: not-allowed; }
+  #msg { font-size: 13px; color: var(--muted); margin-top: 6px; min-height: 18px; }
+
+  #projects { max-height: 200px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+  .proj { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 7px 10px; width: 100%; text-align: left;
+          border-radius: 10px; border: 1px solid transparent; background: none; color: var(--ink); font-weight: 400; }
   .proj:hover { background: #F8FAFC; }
   .proj.sel { background: #EEF2FF; border-color: #C7D2FE; }
   .proj b { display: block; font-size: 13px; text-transform: capitalize; }
   .proj small { font-size: 11px; color: var(--muted); }
-  #projects { max-height: 220px; overflow-y: auto; }
   .empty { color: var(--muted); font-size: 13px; }
-  .chip.s-running { background: #EEF2FF; color: var(--accent); }
-  .chip.s-finished { background: #CCFBF1; color: #115E59; }
-  .chip.s-stopped, .chip.s-failed { background: #FEF3C7; color: #92400E; }
-  .actions { display: flex; gap: 8px; margin-top: 10px; }
-  .actions button { flex: 1; display: none; border: 0; border-radius: 10px; padding: 10px; font: 600 14px var(--font); cursor: pointer; }
-  #stopBtn { background: #FEE2E2; color: #991B1B; }
-  #resumeBtn { background: var(--ok); color: #fff; }
-  .member { display: flex; gap: 10px; align-items: center; padding: 8px; border-radius: 10px; }
+  .chip { display: inline-block; font-size: 10px; font-weight: 600; padding: 2px 7px; border-radius: 999px; background: #F1F5F9; color: var(--muted); white-space: nowrap; }
+  .chip.s-running, .chip.InProgress { background: #EEF2FF; color: var(--accent); }
+  .chip.s-finished, .chip.Done { background: #CCFBF1; color: #115E59; }
+  .chip.s-stopped, .chip.s-failed, .chip.InReview { background: #FEF3C7; color: #92400E; }
+  .chip.Rejected { background: #FEE2E2; color: #991B1B; }
+  .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .actions button { flex: 1 1 45%; display: none; border: 1px solid var(--line); border-radius: 10px; padding: 8px; background: #fff; color: var(--ink); }
+  #stopBtn { background: #FEE2E2; color: #991B1B; border-color: #FECACA; }
+  #resumeBtn { background: var(--ok); color: #fff; border-color: var(--ok); }
+  #reportBtn { background: var(--accent); color: #fff; border-color: var(--accent); }
+  #deleteBtn { color: var(--bad); }
+  #downloadBtn { flex-basis: 100%; }
+  .codeDl { display: block; margin-bottom: 12px; text-align: center; padding: 7px; border-radius: 8px;
+            border: 1px solid var(--line); color: var(--ink); text-decoration: none; font: 600 13px var(--font); }
+  .codeDl:hover { background: #EEF2FF; }
+
+  .member { display: flex; gap: 10px; align-items: center; padding: 6px 8px; border-radius: 10px; width: 100%; text-align: left;
+            border: 0; background: none; color: var(--ink); font-weight: 400; }
+  .member:hover { background: #F8FAFC; }
   .member.active { background: #F8FAFF; }
-  .avatar { width: 34px; height: 34px; flex: none; border-radius: 50%; display: grid; place-items: center;
-            color: #fff; font-size: 11px; font-weight: 700; position: relative; }
+  .avatar { width: 32px; height: 32px; flex: none; border-radius: 50%; display: grid; place-items: center;
+            color: #fff; font-size: 10px; font-weight: 700; position: relative; }
   .member.active .avatar::after { content: ""; position: absolute; right: -1px; bottom: -1px; width: 10px; height: 10px;
             border-radius: 50%; background: #22C55E; border: 2px solid #fff; }
-  .member b { display: block; font-size: 14px; }
-  .member small { display: block; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden;
-                  text-overflow: ellipsis; max-width: 290px; }
+  .member b { display: block; font-size: 13px; }
+  .member small { display: block; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 300px; }
 
   #counts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
   #counts div { background: #F8FAFC; border-radius: 10px; padding: 8px 10px; }
-  #counts b { display: block; font-size: 22px; }
+  #counts b { display: block; font-size: 20px; }
   #counts span { font-size: 11px; color: var(--muted); }
   #counts .done b { color: var(--ok); }
   #extra { font-size: 12px; color: var(--muted); margin: 8px 0; }
   #tickets { width: 100%; border-collapse: collapse; font-size: 12px; }
   #tickets th { text-align: left; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--line); padding: 4px 4px 4px 0; }
   #tickets td { padding: 5px 4px 5px 0; border-bottom: 1px solid #F1F5F9; vertical-align: top; }
-  #tickets td:first-child { font-family: var(--code); white-space: nowrap; }
-  .chip { display: inline-block; font-size: 10px; font-weight: 600; padding: 2px 7px; border-radius: 999px;
-          background: #F1F5F9; color: var(--muted); white-space: nowrap; }
-  .chip.InProgress { background: #EEF2FF; color: var(--accent); }
-  .chip.InReview { background: #FEF3C7; color: #92400E; }
-  .chip.Done { background: #CCFBF1; color: #115E59; }
+  #tickets td:first-child button { white-space: nowrap; font: 12px var(--code); border: 0; background: none; color: var(--accent); padding: 0; text-decoration: underline; }
+  #tickets td.n { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--muted); }
 
   #feed { list-style: none; margin: 0; padding: 0; font-size: 12px; max-height: 340px; overflow-y: auto; }
   #feed li { padding: 6px 0; border-bottom: 1px solid #F1F5F9; display: grid; grid-template-columns: 56px 1fr; gap: 6px; }
   #feed time { font-family: var(--code); color: #94A3B8; font-size: 11px; }
   #feed .who { font-weight: 700; }
   #feed li.err { background: #FEF3C7; }
+  #feed li.said div { color: #334155; font-style: italic; }
 
   #overlay { position: fixed; inset: 0; background: rgba(15, 23, 42, .5); display: none; align-items: center; justify-content: center; z-index: 10; }
   #overlay.open { display: flex; }
-  #report { background: #fff; width: min(880px, 92vw); max-height: 86vh; overflow-y: auto; border-radius: 16px;
-            padding: 28px 36px; font-size: 15px; line-height: 1.5; }
-  #report table { border-collapse: collapse; width: 100%; font-size: 13px; margin: 8px 0; }
-  #report th { text-align: left; border-bottom: 2px solid var(--line); padding: 6px 8px 6px 0; }
-  #report td { border-bottom: 1px solid #F1F5F9; padding: 6px 8px 6px 0; }
-  #report code { font-family: var(--code); font-size: 13px; background: #F1F5F9; padding: 1px 4px; border-radius: 4px; }
-  .report-top { display: flex; justify-content: space-between; align-items: center; }
-  .report-top button { border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+  #modal { background: #fff; width: min(880px, 92vw); max-height: 86vh; overflow-y: auto; border-radius: 16px;
+           padding: 24px 32px; font-size: 14px; line-height: 1.5; }
+  #modal table { border-collapse: collapse; width: 100%; font-size: 13px; margin: 8px 0; }
+  #modal th { text-align: left; border-bottom: 2px solid var(--line); padding: 6px 8px 6px 0; }
+  #modal td { border-bottom: 1px solid #F1F5F9; padding: 6px 8px 6px 0; vertical-align: top; }
+  #modal code { font-family: var(--code); font-size: 13px; background: #F1F5F9; padding: 1px 4px; border-radius: 4px; }
+  #modal pre { background: #F8FAFC; border: 1px solid var(--line); border-radius: 8px; padding: 10px; font: 12px var(--code); white-space: pre-wrap; max-height: 260px; overflow: auto; }
+  #modal textarea { width: 100%; min-height: 160px; font: 14px var(--font); padding: 10px; border-radius: 10px; border: 1px solid var(--line); }
+  .modal-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .modal-top h2 { font-size: 17px; color: var(--ink); margin: 0; }
+  .btn { border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 6px 12px; color: var(--ink); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .meta { color: var(--muted); font-size: 13px; }
+  .pass { color: #115E59; font-weight: 700; } .fail { color: var(--bad); font-weight: 700; }
 </style>
 </head>
 <body>
 <header>
-  <div class="logo">AI</div>
+  <div class="logo" aria-hidden="true">AI</div>
   <div><h1>AI Product Team</h1><p id="project">Live office view · drop a BRD to start a new project</p></div>
-  <div id="status"><span id="statusText">Idle</span> <span id="clock"></span></div>
+  <div id="cost" class="pill" title="Model cost of the selected project">$0.0000</div>
+  <div id="status" class="pill" role="status"><span id="statusText">Idle</span> <span id="clock"></span></div>
 </header>
 
-<main><canvas id="office"></canvas></main>
+<main>
+  <div class="tabs" role="tablist" aria-label="Views">
+    <button role="tab" id="tab-office" aria-selected="true" aria-controls="officeView">Office</button>
+    <button role="tab" id="tab-code" aria-selected="false" aria-controls="codeView">Code</button>
+    <button role="tab" id="tab-burn" aria-selected="false" aria-controls="burnView">Burndown</button>
+    <div id="replayBar">
+      <label for="speed">Replay</label>
+      <select id="speed"><option value="1">1×</option><option value="4" selected>4×</option><option value="10">10×</option><option value="40">40×</option></select>
+      <button id="replayBtn">Play</button>
+    </div>
+  </div>
+  <section class="view on" id="officeView" role="tabpanel" aria-labelledby="tab-office">
+    <canvas id="office" role="img" aria-label="Office floor plan with the team at work. Click a worker to inspect them. The same information is in the Team and Activity panels."></canvas>
+  </section>
+  <section class="view" id="codeView" role="tabpanel" aria-labelledby="tab-code">
+    <div id="codeSide">
+      <div class="card"><a class="codeDl" id="codeDownload" href="#" download>Download code (ZIP)</a><h2>Branch</h2><select id="branch" aria-label="Branch"></select>
+        <h2 style="margin-top:12px">Files</h2><div id="files" class="list"></div></div>
+      <div class="card"><h2>Commits</h2><div id="commits" class="list"></div></div>
+    </div>
+    <div class="card" id="codeMain"><div id="codeTitle">Select a file or a commit</div><pre id="codeText"></pre></div>
+  </section>
+  <section class="view card" id="burnView" role="tabpanel" aria-labelledby="tab-burn">
+    <h2>Estimated agent-minutes left vs agent-minutes measured</h2>
+    <div class="legend"><span><i style="background:#4F46E5"></i>Remaining estimate</span><span><i style="background:#0D9488"></i>Measured time</span></div>
+    <div id="burnChart"><div id="burnTip"></div></div>
+    <details><summary>Show as a table</summary><table class="grid" id="burnTable"></table></details>
+  </section>
+</main>
 
 <aside>
   <section>
     <h2>Start a project</h2>
-    <div id="drop"><strong>Drop your BRD here</strong><span>.md or .txt, or click to browse</span></div>
+    <button id="drop"><strong>Drop your BRD here</strong><span>.md or .txt, or click to browse</span></button>
     <input id="file" type="file" accept=".md,.txt" hidden>
-    <div id="msg"></div>
+    <div id="msg" aria-live="polite"></div>
   </section>
   <section>
     <h2>Projects</h2>
     <div id="projects"></div>
-    <div class="actions"><button id="stopBtn">Stop</button><button id="resumeBtn">Resume from last step</button></div>
-    <button id="reportBtn">Read the manager's report</button>
+    <div class="actions">
+      <button id="stopBtn">Stop</button><button id="resumeBtn">Resume from last step</button>
+      <button id="downloadBtn">Download code (ZIP)</button>
+      <button id="reportBtn">Manager's report</button><button id="changeBtn">Request a change</button>
+      <button id="deleteBtn">Delete project</button>
+    </div>
   </section>
   <section><h2>Team</h2><div id="team"></div></section>
   <section>
-    <h2>Sprint board</h2>
+    <h2>Sprint board <span id="sprintNo"></span></h2>
     <div id="counts"></div>
     <div id="extra"></div>
-    <table id="tickets"><thead><tr><th>ID</th><th>Ticket</th><th>Owner</th><th>Status</th></tr></thead><tbody></tbody></table>
+    <table id="tickets"><thead><tr><th>ID</th><th>Ticket</th><th>Owner</th><th>Minutes</th><th>Status</th></tr></thead><tbody></tbody></table>
   </section>
-  <section><h2>Activity</h2><ul id="feed"></ul></section>
+  <section><h2>Activity</h2><ul id="feed" aria-live="polite" aria-relevant="additions"></ul></section>
 </aside>
 
-<div id="overlay"><div id="report"></div></div>
+<div id="overlay"><div id="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle"></div></div>
 
 <script>
-// ================================================================ floor plan
-const W = 1120, H = 720, CORRIDOR_Y = 337;
-const DESK_X = [170, 420, 700, 950];
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const api = (path, opts) => fetch(path, opts).then(async r => {
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.detail || `Request failed (${r.status})`);
+  return body;
+});
 
-const AGENTS = [
-  { role: "Engineering Manager", short: "EM",  shirt: "#4F46E5", hair: "#1F2937", home: { x: 190, y: 178 },       meet: { x: 850, y: 92 } },
-  { role: "Product Manager",     short: "PM",  shirt: "#F97316", hair: "#7C2D12", home: { x: DESK_X[0], y: 560 }, meet: { x: 920, y: 92 } },
-  { role: "Tech Lead",           short: "TL",  shirt: "#0D9488", hair: "#111827", home: { x: DESK_X[1], y: 560 }, meet: { x: 990, y: 92 } },
-  { role: "Software Engineer 1", short: "SE1", shirt: "#0284C7", hair: "#78350F", home: { x: DESK_X[2], y: 560 }, meet: { x: 850, y: 218 } },
-  { role: "Software Engineer 2", short: "SE2", shirt: "#DB2777", hair: "#CA8A04", home: { x: DESK_X[3], y: 560 }, meet: { x: 920, y: 218 } },
-];
-const EM = AGENTS[0];
-const BY_ROLE = Object.fromEntries(AGENTS.map(a => [a.role, a]));
-for (const a of AGENTS) Object.assign(a, { x: a.home.x, y: a.home.y, qpos: { ...a.home }, queue: [],
-                                           activity: "Waiting for a BRD", working: false, thinking: false, bubble: null });
+// ================================================================ floor plan
+const W = 1120, H = 720, CORRIDOR_Y = 337, MANAGER_HOME = { x: 190, y: 178 };
+const SHIRTS = ["#4F46E5", "#F97316", "#0D9488", "#0284C7", "#DB2777", "#7C3AED", "#CA8A04", "#059669"];
+const HAIR = ["#1F2937", "#7C2D12", "#111827", "#78350F", "#CA8A04", "#374151"];
+let AGENTS = [], BY_NAME = {}, EM = null, DESK_X = [];
+
+function buildTeam(team) {
+  const workers = team.filter(m => m.kind !== "manager");
+  DESK_X = workers.map((_, i) => Math.round(24 + (W - 48) * (i + 0.5) / workers.length));
+  const seats = [], top = Math.ceil(team.length / 2);
+  team.forEach((_, i) => {
+    const row = i < top ? 0 : 1, n = row ? team.length - top : top, k = row ? i - top : i;
+    seats.push({ x: Math.round(830 + 190 * (k + 0.5) / n), y: row ? 218 : 92 });
+  });
+  let w = 0;
+  AGENTS = team.map((m, i) => {
+    const home = m.kind === "manager" ? { ...MANAGER_HOME } : { x: DESK_X[w++], y: 560 };
+    return { ...m, role: m.name, shirt: SHIRTS[i % SHIRTS.length], hair: HAIR[i % HAIR.length], home, meet: seats[i],
+             x: home.x, y: home.y, qpos: { ...home }, queue: [], activity: "Waiting for a BRD",
+             working: false, thinking: false, bubble: null, lastSaid: "" };
+  });
+  BY_NAME = Object.fromEntries(AGENTS.map(a => [a.name, a]));
+  EM = AGENTS.find(a => a.kind === "manager") || AGENTS[0];
+  renderTeam();
+}
 
 // Waypoints from point p out to the corridor. Reversed, they lead back in.
 function exitPath(p) {
@@ -162,13 +261,13 @@ function exitPath(p) {
     return [...pts, { x: 812, y: 255 }, { x: 812, y: CORRIDOR_Y }];
   }
   if (p.y > 370) {                                                                                    // team floor
-    const dx = DESK_X.reduce((b, x) => Math.abs(x - p.x) < Math.abs(b - p.x) ? x : b);
-    return [p, { x: dx + 95, y: p.y }, { x: dx + 95, y: CORRIDOR_Y }];
+    const dx = DESK_X.reduce((b, x) => Math.abs(x - p.x) < Math.abs(b - p.x) ? x : b, DESK_X[0]);
+    return [p, { x: dx + 80, y: p.y }, { x: dx + 80, y: CORRIDOR_Y }];
   }
   return [p, { x: p.x, y: CORRIDOR_Y }];                                                              // lounge
 }
 const route = (from, to) => [...exitPath(from).slice(1), ...exitPath(to).reverse()];
-const visitSpot = a => a === EM ? { x: 255, y: 205 } : { x: a.home.x + 52, y: a.home.y + 24 };
+const visitSpot = a => a === EM ? { x: 255, y: 205 } : { x: a.home.x + 46, y: a.home.y + 24 };
 
 // ================================================================ agent actions (queued, run in order)
 function goTo(a, dest) {
@@ -176,111 +275,137 @@ function goTo(a, dest) {
   if (a.queue.length > 8) { a.queue = []; a.x = a.qpos.x; a.y = a.qpos.y; }
   a.queue.push({ walk: route(a.qpos, dest) }); a.qpos = { ...dest };
 }
-function wait(a, ms) { a.queue.push({ wait: ms }); }
-function then(a, fn) { a.queue.push({ fn }); }
+const wait = (a, ms) => a.queue.push({ wait: ms });
+const then = (a, fn) => a.queue.push({ fn });
 function say(a, text, ms = 4200) { a.bubble = { text, until: performance.now() + ms }; }
 function setActivity(a, text, { working = false, thinking = false } = {}) {
   a.activity = text; a.working = working; a.thinking = thinking; renderTeam();
 }
+function meeting(text, ms = 3000) {   // everyone walks to the meeting room and back
+  for (const m of AGENTS) { goTo(m, m.meet); then(m, () => m === EM && say(m, text, ms + 1500)); wait(m, ms); goTo(m, m.home); }
+}
 
-// ================================================================ events from the server
-let board = [], runStart = null, running = false, lastReport = "", replaying = false;
-let selected = null, runningProject = null, projStatus = "", canResume = false, projectList = [];
+// ================================================================ state
+let board = [], allEvents = [], runStart = null, lastReport = "", replaying = false, animated = true;
+let selected = null, runningProject = null, projStatus = "", canResume = false, canChange = false;
+let projectList = [], cost = 0, sprintNo = 0, replayTimer = null, busy = {}, boardTs = 0;
+const isLive = () => selected && selected === runningProject && !replayTimer;
 
+// ================================================================ events
 function handle(ev) {
-  const a = BY_ROLE[ev.agent];
+  const a = BY_NAME[ev.agent], anim = animated && !replaying;
   switch (ev.kind) {
     case "run_started":
-      running = true; projStatus = "running"; runStart = ev.started ? ev.started * 1000 : Date.now(); board = []; lastReport = ""; renderBoard();
+      projStatus = "running"; runStart = (ev.started || ev.ts || Date.now() / 1000) * 1000; board = []; lastReport = ""; renderBoard();
       feed(ev, `New BRD received: ${ev.brd}. Project folder: projects/${ev.project}`);
-      $("project").textContent = `Project: ${ev.project}`;
       AGENTS.forEach(m => setActivity(m, "Kickoff meeting"));
-      if (!replaying) for (const m of AGENTS) {
-        goTo(m, m.meet); then(m, () => m === EM && say(m, "Kickoff: we have a new BRD")); wait(m, 2600); goTo(m, m.home);
-      }
+      if (anim) meeting("Kickoff: we have a new BRD", 2600);
       break;
-
     case "run_resumed":
-      running = true; projStatus = "running"; canResume = false; runStart = ev.started ? ev.started * 1000 : Date.now();
-      feed(ev, "Resumed from the last saved step");
-      AGENTS.forEach(m => setActivity(m, "Back at work"));
-      if (!replaying) say(EM, "We're back. Picking up where we stopped.", 5000);
+    case "change_request":
+      projStatus = "running"; runStart = (ev.started || ev.ts) * 1000;
+      if (isLive()) canResume = false;
+      feed(ev, ev.text || "Resumed from the last saved step");
+      AGENTS.forEach(m => setActivity(m, ev.kind === "change_request" ? "Change request" : "Back at work"));
+      if (anim) ev.kind === "change_request" ? meeting("New change request from the customer") : say(EM, "We're back. Picking up where we stopped.", 5000);
       break;
-
     case "stopping":
       feed(ev, ev.text);
       break;
-
     case "run_stopped":
-      running = false; projStatus = "stopped"; canResume = true;
-      feed(ev, ev.text);
+      projStatus = "stopped"; if (isLive()) canResume = true;
+      feed(ev, ev.text, true);
       AGENTS.forEach(m => setActivity(m, "Paused"));
       break;
-
     case "thinking":
       if (a && !a.working) setActivity(a, "Thinking…", { thinking: true });
       break;
-
+    case "said":
+      if (!a) break;
+      a.lastSaid = ev.text;
+      feed(ev, ev.text.length > 220 ? ev.text.slice(0, 219) + "…" : ev.text, false, "said");
+      if (anim) say(a, ev.text, 5000);
+      break;
+    case "cost":
+      cost = ev.total_usd ?? cost; renderCost();
+      if (a && ev.busy_min !== undefined) { busy[a.name] = ev.busy_min; renderTeam(); }
+      break;
     case "delegate": {
-      const to = BY_ROLE[ev.to];
+      const to = BY_NAME[ev.to];
       feed(ev, `briefs ${ev.to || "a helper"}: ${ev.text}`);
       if (!a) break;
       setActivity(a, `Briefing ${ev.to}`);
       if (to) setActivity(to, `New brief: ${ev.text}`, { working: true });
-      if (!replaying && to) {
+      if (anim && to) {
         goTo(a, visitSpot(to));
         then(a, () => { say(a, `${to.short}: ${ev.text}`, 5000); setTimeout(() => say(to, "On it!"), 1200); });
         wait(a, 2200); goTo(a, a.home);
       }
       break;
     }
-
     case "report_back":
       feed(ev, `reports back to the ${ev.to}`);
       if (!a) break;
       setActivity(a, "Reported back, free for work");
-      if (!replaying) {
-        goTo(a, visitSpot(BY_ROLE[ev.to] || EM)); then(a, () => say(a, "Done! Here's my update.")); wait(a, 1800); goTo(a, a.home);
-      }
+      if (anim) { goTo(a, visitSpot(BY_NAME[ev.to] || EM)); then(a, () => say(a, "Done! Here's my update.")); wait(a, 1800); goTo(a, a.home); }
       break;
-
     case "file": {
       const verb = { write_file: "Writing", edit_file: "Editing", read_file: "Reading" }[ev.op] || "Looking in";
-      if (a) { setActivity(a, `${verb} ${ev.path}`, { working: true }); if (!replaying) say(a, `${verb} ${ev.path}`); }
+      if (a) { setActivity(a, `${verb} ${ev.path}`, { working: true }); if (anim) say(a, `${verb} ${ev.path}`); }
       if (ev.op === "write_file" || ev.op === "edit_file") feed(ev, `${verb.toLowerCase()} ${ev.path}`);
       break;
     }
-
     case "ticket": {
       feed(ev, ev.text);
       if (!a) break;
       setActivity(a, ev.text, { working: true });
-      if (!replaying) say(a, ev.text);
-      // The Tech Lead walks over to the engineer to give review feedback.
-      const m = ev.text.match(/(TKT-\d+): In Review -> (Done|In Progress)/);
-      if (m && !replaying && a.short === "TL") {
-        const owner = BY_ROLE[(board.find(t => t.ID === m[1]) || {}).Assignee];
+      if (anim) say(a, ev.text);
+      const m = ev.text.match(/(TKT-\d+): In Review -> (Done|In Progress)/);   // reviewer walks over with feedback
+      if (m && anim) {
+        const owner = BY_NAME[(board.find(t => t.id === m[1]) || {}).assignee];
         if (owner && owner !== a) {
-          goTo(a, visitSpot(owner)); then(a, () => say(a, m[2] === "Done" ? `${m[1]} looks good, approved` : `${m[1]} needs rework`));
+          goTo(a, visitSpot(owner)); then(a, () => say(a, m[2] === "Done" ? `${m[1]} looks good, merged` : `${m[1]} needs rework`));
           wait(a, 1600); goTo(a, a.home);
         }
       }
       break;
     }
-
-    case "board":
-      board = ev.tickets || []; renderBoard();
+    case "tests":
+      feed(ev, ev.text, ev.passed === false);
+      if (a) { setActivity(a, ev.text, { working: ev.passed === undefined }); if (anim) say(a, ev.text); }
       break;
-
+    case "plan":
+      feed(ev, ev.text, ev.approved === false);
+      if (a && anim) say(a, ev.approved ? "Plan approved" : "Plan needs changes", 5000);
+      break;
+    case "sprint":
+      if (ev.number) sprintNo = ev.text.includes("closed") ? 0 : ev.number;
+      feed(ev, ev.text); renderBoard();
+      if (anim) meeting(ev.text);
+      break;
+    case "standup":
+      feed(ev, `stand-up: ${ev.text}`);
+      if (anim) meeting("Daily stand-up", 2500);
+      break;
+    case "tool_error":
+    case "loop_blocked":
+    case "budget":
+      feed(ev, ev.text, true);
+      if (a && anim) say(a, "Hmm, I'm going in circles…");
+      break;
+    case "board":
+      board = ev.tickets || []; boardTs = ev.ts || Date.now() / 1000; renderBoard();
+      if ($("burnView").classList.contains("on")) renderBurndown();
+      break;
     case "run_finished":
-      running = false; projStatus = "finished"; lastReport = ev.report || "";
+      projStatus = "finished"; lastReport = ev.report || ""; canChange = true;
+      if (ev.cost_usd !== undefined) { cost = ev.cost_usd; renderCost(); }
       feed(ev, `Project finished in ${ev.minutes} min. Report is ready.`);
       AGENTS.forEach(m => setActivity(m, "Sprint wrap-up"));
-      if (!replaying) for (const m of AGENTS) { goTo(m, m.meet); then(m, () => m === EM && say(m, "Wrap-up: the report is ready", 8000)); }
+      if (anim) for (const m of AGENTS) { goTo(m, m.meet); then(m, () => m === EM && say(m, "Wrap-up: the report is ready", 8000)); }
       break;
-
     case "error":
-      running = false; projStatus = "failed"; canResume = true;
+      projStatus = "failed"; if (isLive()) canResume = true;
       feed(ev, `Error: ${ev.text}`, true);
       AGENTS.forEach(m => setActivity(m, "Stopped"));
       break;
@@ -289,72 +414,83 @@ function handle(ev) {
 }
 
 // ================================================================ side panel
-const $ = id => document.getElementById(id);
-const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-
-function feed(ev, text, isError = false) {
+function feed(ev, text, isError = false, cls = "") {
   const li = document.createElement("li");
-  if (isError) li.className = "err";
-  const who = BY_ROLE[ev.agent];
-  li.innerHTML = `<time>${esc(ev.time)}</time><div>${who ? `<span class="who" style="color:${who.shirt}">${who.short}</span> ` : ""}${esc(text)}</div>`;
+  li.className = isError ? "err" : cls;
+  const who = BY_NAME[ev.agent];
+  li.innerHTML = `<time>${esc(ev.time)}</time><div>${who ? `<span class="who" style="color:${who.shirt}">${esc(who.short)}</span> ` : ""}${esc(text)}</div>`;
   $("feed").prepend(li);
   while ($("feed").children.length > 400) $("feed").lastChild.remove();
 }
 
 function renderTeam() {
   $("team").innerHTML = AGENTS.map(a => `
-    <div class="member ${a.working || a.thinking ? "active" : ""}">
-      <div class="avatar" style="background:${a.shirt}">${a.short}</div>
-      <div><b>${a.role}</b><small title="${esc(a.activity)}">${esc(a.activity)}</small></div>
-    </div>`).join("");
+    <button class="member ${a.working || a.thinking ? "active" : ""}" data-name="${esc(a.name)}" aria-label="Inspect ${esc(a.name)}">
+      <span class="avatar" style="background:${a.shirt}">${esc(a.short)}</span>
+      <span><b>${esc(a.name)}${busy[a.name] ? ` <small style="display:inline;color:var(--muted)">· busy ${esc(mins(busy[a.name]))}</small>` : ""}</b><small title="${esc(a.activity)}">${esc(a.activity)}</small></span>
+    </button>`).join("");
+  document.querySelectorAll(".member").forEach(el => el.onclick = () => inspectMember(BY_NAME[el.dataset.name]));
 }
 
+const sum = xs => xs.reduce((s, x) => s + (Number(x) || 0), 0);
+// A ticket's time so far: what is logged, plus the running clock (In Progress, or under review).
+const liveMin = (t, nowSec) => (Number(t.logged_min) || 0) + (t.clock_started ? Math.max(0, (nowSec - t.clock_started) / 60) : 0);
+const boardNow = () => isLive() ? Date.now() / 1000 : boardTs;
+const mins = m => { m = Math.round((Number(m) || 0) * 10) / 10; return m >= 60 ? `${Math.floor(m / 60)}h ${Math.round(m % 60)}m` : `${m} min`; };
 function renderBoard() {
-  const count = s => board.filter(t => t.Status === s).length;
+  const count = s => board.filter(t => t.status === s).length;
   $("counts").innerHTML = [["To Do", ""], ["In Progress", ""], ["In Review", ""], ["Done", "done"]]
     .map(([s, c]) => `<div class="${c}"><b>${count(s)}</b><span>${s}</span></div>`).join("");
-  $("extra").textContent = `${board.length} tickets · ${count("Pending Approval")} FR awaiting PM · `
-    + `${count("Triage")} bug in triage · ${count("Rejected")} rejected`;
+  $("sprintNo").textContent = sprintNo ? `· sprint ${sprintNo}` : "";
+  $("extra").textContent = `${board.length} tickets · ${mins(sum(board.map(t => liveMin(t, boardNow()))))} on tickets of ${mins(sum(board.map(t => t.estimate_min)))} estimated · team busy ${mins(sum(Object.values(busy)))} · `
+    + `${count("Pending Approval")} FR awaiting PM · ${count("Triage")} bug in triage · ${count("Rejected")} rejected`;
   $("tickets").tBodies[0].innerHTML = board.map(t => `
-    <tr><td>${esc(t.ID)}</td><td>${esc(t.Title)}</td><td>${esc(BY_ROLE[t.Assignee]?.short || "")}</td>
-    <td><span class="chip ${esc(t.Status).replace(/ /g, "")}">${esc(t.Status)}</span></td></tr>`).join("");
+    <tr><td><button data-id="${esc(t.id)}" aria-label="Open ticket ${esc(t.id)}">${esc(t.id)}</button></td><td>${esc(t.title)}</td>
+    <td>${esc(BY_NAME[t.assignee]?.short || "")}</td><td class="n">${t.clock_started ? `<span title="clock running" aria-label="clock running">⏱</span> ` : ""}${esc(Math.round(liveMin(t, boardNow())))}/${esc(t.estimate_min || 0)}m</td>
+    <td><span class="chip ${esc(t.status).replace(/ /g, "")}">${esc(t.status)}</span></td></tr>`).join("");
+  $("tickets").querySelectorAll("button").forEach(b => b.onclick = () => openTicket(b.dataset.id));
 }
 
+function renderCost() { $("cost").textContent = `$${Number(cost || 0).toFixed(4)}`; }
+
 function renderStatus() {
-  const st = running ? "running" : projStatus;
-  $("status").className = { running: "running", finished: "done", stopped: "error", failed: "error" }[st] || "";
-  $("statusText").textContent = { running: "Running", finished: "Done", stopped: "Stopped", failed: "Failed",
+  const live = isLive(), st = live ? "running" : (replayTimer ? "replay" : projStatus);
+  $("status").className = "pill " + ({ running: "running", finished: "done", stopped: "error", failed: "error" }[st] || "");
+  $("statusText").textContent = { running: "Running", finished: "Done", stopped: "Stopped", failed: "Failed", replay: "Replaying",
                                   legacy: "View only (no saved state)", "": "Idle" }[st] ?? st;
-  $("drop").classList.toggle("disabled", !!runningProject);
-  $("stopBtn").style.display = running ? "block" : "none";
-  $("resumeBtn").style.display = !runningProject && canResume ? "block" : "none";
-  $("reportBtn").style.display = lastReport ? "block" : "none";
+  $("drop").disabled = !!runningProject;
+  const show = (id, on) => { $(id).style.display = on ? "block" : "none"; };
+  show("stopBtn", live);
+  show("resumeBtn", selected && !runningProject && canResume && !replayTimer);
+  show("reportBtn", !!lastReport);
+  show("changeBtn", selected && !runningProject && canChange && projStatus === "finished" && !replayTimer);
+  show("deleteBtn", selected && selected !== runningProject);
+  show("downloadBtn", !!selected);
+  $("replayBar").style.display = selected && selected !== runningProject && allEvents.length ? "flex" : "none";
+  $("replayBtn").textContent = replayTimer ? "Stop replay" : "Play";
+  if (!live) $("clock").textContent = "";
 }
+setInterval(() => { if (isLive() && board.some(t => t.clock_started)) renderBoard(); }, 5000);   // ticket clocks tick
 setInterval(() => {
-  if (!running || !runStart) return;
-  const s = Math.floor((Date.now() - runStart) / 1000);
+  if (!isLive() || !runStart) return;
+  const s = Math.max(0, Math.floor((Date.now() - runStart) / 1000));
   $("clock").textContent = `· ${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 }, 1000);
 
-// ================================================================ upload
-const drop = $("drop"), fileInput = $("file");
-drop.onclick = () => !runningProject && fileInput.click();
-fileInput.onchange = () => fileInput.files[0] && upload(fileInput.files[0]);
-drop.ondragover = e => { e.preventDefault(); if (!runningProject) drop.classList.add("over"); };
-drop.ondragleave = () => drop.classList.remove("over");
-drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); if (!runningProject && e.dataTransfer.files[0]) upload(e.dataTransfer.files[0]); };
-
-async function upload(file) {
-  $("msg").textContent = `Uploading ${file.name}…`;
-  const form = new FormData();
-  form.append("file", file);
-  const res = await fetch("/api/run", { method: "POST", body: form });
-  const body = await res.json().catch(() => ({}));
-  $("msg").textContent = res.ok ? `${file.name} handed to the team.` : (body.detail || "Upload failed.");
-  fileInput.value = "";
+// ================================================================ modals
+let lastFocus = null;
+function openModal(html) {
+  lastFocus = document.activeElement;
+  $("modal").innerHTML = html;
+  $("overlay").classList.add("open");
+  const close = $("modalClose");
+  if (close) { close.onclick = closeModal; close.focus(); }
 }
+function closeModal() { $("overlay").classList.remove("open"); lastFocus?.focus?.(); }
+$("overlay").onclick = e => e.target.id === "overlay" && closeModal();
+document.addEventListener("keydown", e => { if (e.key === "Escape" && $("overlay").classList.contains("open")) closeModal(); });
+const modalHead = title => `<div class="modal-top"><h2 id="modalTitle">${title}</h2><button class="btn" id="modalClose">Close</button></div>`;
 
-// ================================================================ report
 function markdown(md) {
   const lines = esc(md).split("\n"), out = [];
   const inline = s => s.replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`(.+?)`/g, "<code>$1</code>");
@@ -368,22 +504,102 @@ function markdown(md) {
       const body = rows.filter(r => !/^\s*\|[\s:|-]+\|\s*$/.test(r));
       out.push("<table><tr>" + cells(body[0]).map(c => `<th>${c}</th>`).join("") + "</tr>"
         + body.slice(1).map(r => "<tr>" + cells(r).map(c => `<td>${c}</td>`).join("") + "</tr>").join("") + "</table>");
-    } else if (/^#{1,3} /.test(l)) { const n = l.match(/^#+/)[0].length; out.push(`<h${n + 1}>${inline(l.slice(n + 1))}</h${n + 1}>`); }
+    } else if (/^#{1,3} /.test(l)) { const n = l.match(/^#+/)[0].length; out.push(`<h${n + 2}>${inline(l.slice(n + 1))}</h${n + 2}>`); }
     else if (/^\s*[-*] /.test(l)) out.push(`<div>• ${inline(l.replace(/^\s*[-*] /, ""))}</div>`);
     else if (l.trim()) out.push(`<p>${inline(l)}</p>`);
   }
   return out.join("");
 }
-$("reportBtn").onclick = () => {
-  $("report").innerHTML = `<div class="report-top"><h2>Engineering Manager's report</h2><button id="closeReport">Close</button></div>${markdown(lastReport)}`;
-  $("overlay").classList.add("open");
-  $("closeReport").onclick = () => $("overlay").classList.remove("open");
+$("reportBtn").onclick = () => openModal(modalHead("Engineering Manager's report") + markdown(lastReport));
+
+function inspectMember(a) {
+  if (!a) return;
+  const mine = allEvents.filter(e => e.agent === a.name && !["thinking", "cost", "board"].includes(e.kind)).slice(-25).reverse();
+  const spent = sum(allEvents.filter(e => e.kind === "cost" && e.agent === a.name).map(e => e.usd));
+  openModal(modalHead(`${esc(a.name)} <span class="meta">(${esc(a.short)})</span>`) + `
+    <p class="meta">Role: ${esc(a.kind)} · Model: <code>${esc(a.model || "")}</code> · Cost so far: $${spent.toFixed(4)} · Busy time: ${esc(mins(busy[a.name] || 0))}</p>
+    <p><b>Now:</b> ${esc(a.activity)}</p>
+    ${a.lastSaid ? `<h4>Last thing they said</h4><pre>${esc(a.lastSaid)}</pre>` : ""}
+    <h4>Recent steps</h4>
+    ${mine.length ? `<table>${mine.map(e => `<tr><td class="meta">${esc(e.time)}</td><td>${esc(e.kind)}</td><td>${esc(e.text || e.path || e.to || "")}</td></tr>`).join("")}</table>`
+                  : `<p class="meta">Nothing yet.</p>`}`);
+}
+
+async function openTicket(id) {
+  let t;
+  try { t = await api(`/api/projects/${encodeURIComponent(selected)}/tickets/${encodeURIComponent(id)}`); }
+  catch (e) { return openModal(modalHead(esc(id)) + `<p>${esc(e.message)}</p>`); }
+  const pr = /^https:\/\//.test(t.pr_url || "") ? `<a href="${esc(t.pr_url)}" target="_blank" rel="noopener">${esc(t.pr_url)}</a>` : "none";
+  const rows = (list, f) => list.length ? `<table>${list.map(f).join("")}</table>` : `<p class="meta">None.</p>`;
+  openModal(modalHead(`${esc(t.id)} · ${esc(t.title)}`) + `
+    <p class="meta">${esc(t.type)} · <span class="chip ${esc(t.status).replace(/ /g, "")}">${esc(t.status)}</span> · priority ${esc(t.priority)}
+      · owner ${esc(t.assignee || "unassigned")} · reporter ${esc(t.reporter)} · sprint ${esc(t.sprint || "-")}
+      · ${esc(mins(liveMin(t, Date.now() / 1000)))} measured${t.clock_started ? " (clock running)" : ""} of ${esc(mins(t.estimate_min))} estimated${t.parent ? ` · parent ${esc(t.parent)}` : ""}</p>
+    <p class="meta">Branch: <code>${esc(t.branch || "none")}</code> · Pull request: ${pr}</p>
+    <h4>Description</h4><pre>${esc(t.description)}</pre>
+    <h4>Comments</h4>${rows(t.comments, c => `<tr><td class="meta">${esc(c.time)}</td><td><b>${esc(c.author)}</b></td><td>${esc(c.text)}</td></tr>`)}
+    <h4>Time (measured)</h4>${rows(t.worklog, w => `<tr><td class="meta">${esc(w.time)}</td><td>${esc(w.author)}</td><td>${esc(mins(w.minutes))}</td><td>${esc(w.note)}</td></tr>`)}
+    <h4>Test runs</h4>${rows(t.test_runs, r => `<tr><td class="meta">${esc(r.time)}</td><td>${esc(r.author)}</td>
+      <td class="${r.passed ? "pass" : "fail"}">${r.passed ? "passed" : "failed"}</td><td><details><summary>output</summary><pre>${esc(r.summary)}</pre></details></td></tr>`)}`);
+}
+
+$("changeBtn").onclick = () => {
+  openModal(modalHead("Request a change") + `
+    <p class="meta">The team plans it as new FRs and tasks, gets the plan approved again, then builds it. They remember the whole project.</p>
+    <label for="changeText" class="meta">What should change?</label>
+    <textarea id="changeText" placeholder="Example: add CSV export of all expenses, filtered by month."></textarea>
+    <p><button class="btn primary" id="changeSend">Send to the team</button> <span id="changeMsg" class="meta" aria-live="polite"></span></p>`);
+  $("changeSend").onclick = async () => {
+    const text = $("changeText").value.trim();
+    if (!text) { $("changeMsg").textContent = "Describe the change first."; return; }
+    try {
+      await api(`/api/projects/${encodeURIComponent(selected)}/change`, { method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ text }) });
+      closeModal();
+    } catch (e) { $("changeMsg").textContent = e.message; }
+  };
 };
-$("overlay").onclick = e => e.target.id === "overlay" && $("overlay").classList.remove("open");
+
+// Download the merged project (code, tests, docs) as a ZIP. Mid-run, it holds what is merged so far.
+const downloadUrl = () => `/api/projects/${encodeURIComponent(selected)}/download`;
+$("downloadBtn").onclick = () => { location.href = downloadUrl(); };
+
+$("deleteBtn").onclick = async () => {
+  if (!confirm(`Delete project ${selected}? Its folder, tickets, code and saved memory are removed. This cannot be undone.`)) return;
+  try { await api(`/api/projects/${encodeURIComponent(selected)}`, { method: "DELETE" }); selected = null; resetView(); allEvents = []; await loadProjects(); }
+  catch (e) { $("msg").textContent = e.message; }
+};
+
+$("stopBtn").onclick = async () => {
+  $("stopBtn").disabled = true;
+  try { await api("/api/stop", { method: "POST" }); } catch (e) { $("msg").textContent = e.message; }
+  $("stopBtn").disabled = false;
+};
+$("resumeBtn").onclick = async () => {
+  try { await api(`/api/projects/${encodeURIComponent(selected)}/resume`, { method: "POST" }); }
+  catch (e) { $("msg").textContent = e.message; }
+};
+
+// ================================================================ upload
+const drop = $("drop"), fileInput = $("file");
+drop.onclick = () => !runningProject && fileInput.click();
+fileInput.onchange = () => fileInput.files[0] && upload(fileInput.files[0]);
+drop.ondragover = e => { e.preventDefault(); if (!runningProject) drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); if (!runningProject && e.dataTransfer.files[0]) upload(e.dataTransfer.files[0]); };
+
+async function upload(file) {
+  $("msg").textContent = `Uploading ${file.name}…`;
+  const form = new FormData();
+  form.append("file", file);
+  try { await api("/api/run", { method: "POST", body: form }); $("msg").textContent = `${file.name} handed to the team.`; }
+  catch (e) { $("msg").textContent = e.message; }
+  fileInput.value = "";
+}
 
 // ================================================================ projects
 async function loadProjects() {
-  const r = await (await fetch("/api/projects")).json();
+  const r = await api("/api/projects");
   projectList = r.projects; runningProject = r.running;
   renderProjects(); renderStatus();
 }
@@ -396,41 +612,174 @@ function prettyName(name) {  // 20261207-101500-expense-tracker -> "expense trac
 function renderProjects() {
   $("projects").innerHTML = projectList.length ? projectList.map(p => {
     const n = prettyName(p.name), st = p.name === runningProject ? "running" : p.status;
-    return `<div class="proj ${p.name === selected ? "sel" : ""}" data-name="${esc(p.name)}" title="${esc(p.name)}">
-      <div><b>${esc(n.title)}</b><small>${esc(n.when)}</small></div><span class="chip s-${esc(st)}">${esc(st)}</span></div>`;
+    return `<button class="proj ${p.name === selected ? "sel" : ""}" data-name="${esc(p.name)}" title="${esc(p.name)}" aria-current="${p.name === selected}">
+      <span><b>${esc(n.title)}</b><small>${esc(n.when)} · $${Number(p.cost_usd || 0).toFixed(2)}</small></span><span class="chip s-${esc(st)}">${esc(st)}</span></button>`;
   }).join("") : `<span class="empty">No projects yet. Drop a BRD to start one.</span>`;
   document.querySelectorAll(".proj").forEach(el => el.onclick = () => selectProject(el.dataset.name));
 }
 
 function resetView() {
   for (const a of AGENTS) Object.assign(a, { x: a.home.x, y: a.home.y, qpos: { ...a.home }, queue: [], bubble: null,
-                                             working: false, thinking: false, activity: "Idle" });
-  board = []; lastReport = ""; running = false; runStart = null; canResume = false;
+                                             working: false, thinking: false, activity: "Idle", lastSaid: "" });
+  board = []; lastReport = ""; runStart = null; sprintNo = 0; cost = 0; busy = {}; boardTs = 0;
   $("feed").innerHTML = ""; $("clock").textContent = "";
-  renderBoard(); renderTeam();
+  renderBoard(); renderTeam(); renderCost();
 }
 
-// Show one project: replay its saved events without animation, then follow it live.
+// Show one project: apply its saved events without animation, then follow it live.
 async function selectProject(name) {
-  const r = await fetch(`/api/projects/${encodeURIComponent(name)}`);
-  if (!r.ok) return;
-  const d = await r.json();
+  stopReplay();
+  let d;
+  try { d = await api(`/api/projects/${encodeURIComponent(name)}`); } catch { return; }
   selected = name; resetView();
+  allEvents = d.events;
   $("project").textContent = `Project: ${name}`;
-  replaying = true; d.events.forEach(handle); replaying = false;
-  running = name === runningProject;
-  projStatus = running ? "running" : d.project.status;
-  canResume = d.project.can_resume;
+  replaying = true; allEvents.forEach(handle); replaying = false;
+  projStatus = name === runningProject ? "running" : d.project.status;
+  canResume = d.project.can_resume; canChange = d.project.can_change;
   lastReport = d.project.report || lastReport;
-  if (!running) { AGENTS.forEach(a => { a.working = false; a.thinking = false; }); renderTeam(); }
+  cost = d.project.cost_usd ?? cost; renderCost();
+  busy = { ...busy, ...(d.project.agent_minutes || {}) }; renderTeam(); renderBoard();
+  if (name !== runningProject) { AGENTS.forEach(a => { a.working = false; a.thinking = false; }); renderTeam(); }
   renderProjects(); renderStatus();
+  if ($("codeView").classList.contains("on")) loadCode();
+  if ($("burnView").classList.contains("on")) renderBurndown();
 }
 
-$("stopBtn").onclick = async () => { $("stopBtn").disabled = true; await fetch("/api/stop", { method: "POST" }); $("stopBtn").disabled = false; };
-$("resumeBtn").onclick = async () => {
-  const r = await fetch(`/api/projects/${encodeURIComponent(selected)}/resume`, { method: "POST" });
-  if (!r.ok) $("msg").textContent = (await r.json().catch(() => ({}))).detail || "Could not resume.";
+// ================================================================ replay (finished or stopped projects)
+function stopReplay() {
+  if (!replayTimer) return;
+  clearTimeout(replayTimer); replayTimer = null; animated = true;
+}
+$("replayBtn").onclick = () => {
+  if (replayTimer) { stopReplay(); selectProject(selected); return; }
+  const speed = Number($("speed").value), evs = allEvents.filter(e => e.kind !== "thinking");
+  resetView(); let i = 0;
+  const next = () => {
+    if (i >= evs.length) { replayTimer = null; renderStatus(); return; }
+    const ev = evs[i++]; handle(ev);
+    const gap = evs[i] && ev.ts && evs[i].ts ? (evs[i].ts - ev.ts) * 1000 / speed : 400;
+    replayTimer = setTimeout(next, Math.max(30, Math.min(gap, 4000)));
+  };
+  replayTimer = setTimeout(next, 0); renderStatus();
 };
+
+// ================================================================ tabs
+const TABS = { "tab-office": "officeView", "tab-code": "codeView", "tab-burn": "burnView" };
+function showTab(id) {
+  history.replaceState(null, "", { "tab-code": "#code", "tab-burn": "#burndown" }[id] || location.pathname);
+  for (const [tab, view] of Object.entries(TABS)) {
+    $(tab).setAttribute("aria-selected", tab === id); $(view).classList.toggle("on", tab === id);
+  }
+  if (id === "tab-code") loadCode();
+  if (id === "tab-burn") renderBurndown();
+}
+Object.keys(TABS).forEach(id => $(id).onclick = () => showTab(id));
+document.querySelector(".tabs").addEventListener("keydown", e => {
+  const ids = Object.keys(TABS), i = ids.indexOf(document.activeElement.id);
+  if (i < 0 || !["ArrowLeft", "ArrowRight"].includes(e.key)) return;
+  const j = (i + (e.key === "ArrowRight" ? 1 : ids.length - 1)) % ids.length;
+  $(ids[j]).focus(); showTab(ids[j]);
+});
+
+// ================================================================ code tab
+const P = () => `/api/projects/${encodeURIComponent(selected)}/code`;
+function showCode(title, text, diff = false) {
+  $("codeTitle").textContent = title;
+  $("codeText").innerHTML = diff
+    ? esc(text).split("\n").map(l => /^\+(?!\+\+)/.test(l) ? `<span class="add">${l}</span>` : /^-(?!--)/.test(l) ? `<span class="del">${l}</span>` : l).join("\n")
+    : esc(text);
+}
+async function loadCode() {
+  if (!selected) { showCode("Select a project", ""); return; }
+  $("codeDownload").href = downloadUrl();
+  const d = await api(P()).catch(() => ({ branches: [], commits: [] }));
+  const keep = $("branch").value;
+  $("branch").innerHTML = d.branches.map(b => `<option>${esc(b)}</option>`).join("");
+  const pick = d.branches.includes(keep) ? keep : d.branches.find(b => b.startsWith("project/")) || d.branches[0];
+  if (pick) $("branch").value = pick;
+  $("commits").innerHTML = d.commits.length ? d.commits.map(c => `<button data-sha="${esc(c.sha)}" title="${esc(c.subject)}">
+      <b>${esc(c.sha)}</b> ${esc(c.subject)}<br><small>${esc(c.author)} · ${esc(c.time)}${c.refs ? ` · ${esc(c.refs)}` : ""}</small></button>`).join("")
+    : `<span class="empty">No commits yet.</span>`;
+  $("commits").querySelectorAll("button").forEach(b => b.onclick = async () => {
+    const r = await api(`${P()}/commit/${b.dataset.sha}`).catch(e => ({ text: e.message }));
+    showCode(`commit ${b.dataset.sha}`, r.text, true);
+  });
+  loadFiles();
+}
+async function loadFiles() {
+  const ref = $("branch").value;
+  if (!ref) { $("files").innerHTML = `<span class="empty">No code yet.</span>`; return; }
+  const d = await api(`${P()}/files?ref=${encodeURIComponent(ref)}`).catch(() => ({ files: [] }));
+  $("files").innerHTML = d.files.map(f => `<button data-path="${esc(f)}">${esc(f)}</button>`).join("") || `<span class="empty">Empty branch.</span>`;
+  $("files").querySelectorAll("button").forEach(b => b.onclick = async () => {
+    $("files").querySelectorAll(".sel").forEach(x => x.classList.remove("sel")); b.classList.add("sel");
+    const r = await api(`${P()}/file?ref=${encodeURIComponent(ref)}&path=${encodeURIComponent(b.dataset.path)}`).catch(e => ({ text: e.message }));
+    showCode(`${ref}:${b.dataset.path}`, r.text);
+  });
+}
+$("branch").onchange = loadFiles;
+
+// ================================================================ burndown tab (inline SVG, one minutes axis)
+const SERIES = [{ key: "remaining", name: "Remaining estimate", color: "#4F46E5" }, { key: "logged", name: "Measured", color: "#0D9488" }];
+function burnPoints() {
+  const pts = [];
+  for (const e of allEvents) {
+    if (e.kind !== "board" || !e.ts) continue;
+    const live = (e.tickets || []).filter(t => t.status !== "Rejected");
+    const p = { ts: e.ts, time: e.time, remaining: sum(live.filter(t => t.status !== "Done").map(t => t.estimate_min)),
+                logged: Math.round(sum(live.map(t => liveMin(t, e.ts))) * 10) / 10, done: live.filter(t => t.status === "Done").length };
+    const prev = pts[pts.length - 1];
+    if (prev && prev.remaining === p.remaining && prev.logged === p.logged) continue;
+    pts.push(p);
+  }
+  return pts;
+}
+function renderBurndown() {
+  const box = $("burnChart"), pts = burnPoints(), tip = $("burnTip");
+  box.querySelector("svg")?.remove(); box.querySelector(".empty")?.remove();
+  $("burnTable").innerHTML = `<tr><th>Time</th><th>Remaining (h)</th><th>Logged (h)</th><th>Done tickets</th></tr>`
+    + pts.map(p => `<tr><td>${esc(p.time)}</td><td class="n">${p.remaining}</td><td class="n">${p.logged}</td><td class="n">${p.done}</td></tr>`).join("");
+  if (pts.length < 2) { box.insertAdjacentHTML("beforeend", `<p class="empty">The chart appears once tickets have estimates and measured time.</p>`); return; }
+  const w = 860, h = 340, m = { l: 48, r: 150, t: 14, b: 32 };
+  const t0 = pts[0].ts, t1 = pts[pts.length - 1].ts || t0 + 1;
+  const max = Math.max(1, ...pts.map(p => Math.max(p.remaining, p.logged)));
+  const step = [1, 2, 5, 10, 20, 25, 50, 100, 200, 500].find(s => max / s <= 5) || 1000;
+  const top = Math.ceil(max / step) * step;
+  const X = ts => m.l + (w - m.l - m.r) * (ts - t0) / (t1 - t0 || 1), Y = v => m.t + (h - m.t - m.b) * (1 - v / top);
+  const clock = ts => new Date(ts * 1000).toTimeString().slice(0, 5);
+  let svg = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Burndown: remaining estimate falls from ${pts[0].remaining} to ${pts[pts.length - 1].remaining} minutes while ${pts[pts.length - 1].logged} minutes are measured">`;
+  for (let v = 0; v <= top; v += step) {
+    svg += `<line x1="${m.l}" x2="${w - m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="${v ? "#F1F5F9" : "#CBD5E1"}"/>`
+         + `<text x="${m.l - 8}" y="${Y(v) + 4}" text-anchor="end" font-size="11" fill="#64748B">${v}m</text>`;
+  }
+  svg += `<text x="${m.l}" y="${h - 8}" font-size="11" fill="#64748B">${clock(t0)}</text>`
+       + `<text x="${w - m.r}" y="${h - 8}" font-size="11" fill="#64748B" text-anchor="end">${clock(t1)}</text>`;
+  const ends = [];
+  for (const s of SERIES) {
+    const d = pts.map((p, i) => `${i ? "L" : "M"}${X(p.ts).toFixed(1)},${Y(p[s.key]).toFixed(1)}`).join("");
+    const last = pts[pts.length - 1];
+    svg += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round"/>`
+         + `<circle cx="${X(last.ts)}" cy="${Y(last[s.key])}" r="4" fill="${s.color}" stroke="#fff" stroke-width="2"/>`;
+    ends.push({ y: Y(last[s.key]), text: `${s.name} ${mins(last[s.key])}` });
+  }
+  ends.sort((a, b) => a.y - b.y);
+  if (ends.length === 2 && ends[1].y - ends[0].y < 16) ends[1].y = ends[0].y + 16;   // keep end labels apart
+  for (const e of ends) svg += `<text x="${w - m.r + 10}" y="${e.y + 4}" font-size="12" fill="#1E293B">${esc(e.text)}</text>`;
+  svg += `<line id="burnCross" y1="${m.t}" y2="${h - m.b}" stroke="#94A3B8" stroke-dasharray="3 3" visibility="hidden"/>`
+       + `<rect x="${m.l}" y="${m.t}" width="${w - m.l - m.r}" height="${h - m.t - m.b}" fill="transparent" id="burnHit"/></svg>`;
+  box.insertAdjacentHTML("afterbegin", svg);
+  const el = box.querySelector("svg"), cross = el.querySelector("#burnCross");
+  el.querySelector("#burnHit").onmousemove = ev => {
+    const r = el.getBoundingClientRect(), x = (ev.clientX - r.left) * w / r.width;
+    const p = pts.reduce((b, q) => Math.abs(X(q.ts) - x) < Math.abs(X(b.ts) - x) ? q : b);
+    cross.setAttribute("x1", X(p.ts)); cross.setAttribute("x2", X(p.ts)); cross.setAttribute("visibility", "visible");
+    tip.innerHTML = `<b>${esc(p.time)}</b><br>Remaining ${mins(p.remaining)} · Measured ${mins(p.logged)} · ${p.done} done`;
+    tip.style.display = "block";
+    tip.style.left = `${Math.min(r.width - 220, X(p.ts) * r.width / w + 12)}px`; tip.style.top = `${(ev.clientY - r.top) + 12}px`;
+  };
+  el.querySelector("#burnHit").onmouseleave = () => { tip.style.display = "none"; cross.setAttribute("visibility", "hidden"); };
+}
 
 // ================================================================ live connection
 function connect() {
@@ -438,15 +787,16 @@ function connect() {
   ws.onmessage = async msg => {
     const ev = JSON.parse(msg.data);
     if (ev.kind === "projects_changed") return loadProjects();
-    if (ev.kind === "run_started" || ev.kind === "run_resumed") {
+    if (["run_started", "run_resumed", "change_request"].includes(ev.kind)) {
       runningProject = ev.project;
       await loadProjects();
       if (selected !== ev.project) return selectProject(ev.project);   // follow the run that just started
     }
-    if (ev.project === selected) handle(ev);
-    if (["run_finished", "run_stopped", "error"].includes(ev.kind)) { runningProject = null; loadProjects(); }
+    if (ev.project === selected && !replayTimer) { allEvents.push(ev); handle(ev); }
+    if (["run_finished", "run_stopped", "error"].includes(ev.kind) && ev.project === runningProject) { runningProject = null; loadProjects(); }
+    if (ev.kind === "ticket" && ev.project === selected && $("codeView").classList.contains("on") && /-> Done|committed/.test(ev.text || "")) loadCode();
   };
-  ws.onopen = () => loadProjects();
+  ws.onopen = () => loadProjects().catch(() => {});
   ws.onclose = () => setTimeout(connect, 2000);
 }
 
@@ -455,6 +805,12 @@ const canvas = $("office"), ctx = canvas.getContext("2d");
 const dpr = window.devicePixelRatio || 1;
 canvas.width = W * dpr; canvas.height = H * dpr; ctx.scale(dpr, dpr);
 const FONT = getComputedStyle(document.body).getPropertyValue("--font");
+
+canvas.onclick = e => {   // click a worker to inspect them
+  const r = canvas.getBoundingClientRect(), x = (e.clientX - r.left) * W / r.width, y = (e.clientY - r.top) * H / r.height;
+  const hit = AGENTS.find(a => Math.hypot(a.x - x, a.y - y) < 26);
+  if (hit) inspectMember(hit);
+};
 
 function rr(x, y, w, h, r, fill, stroke) {
   ctx.beginPath(); ctx.roundRect(x, y, w, h, r);
@@ -474,48 +830,36 @@ function wall(x1, y1, x2, y2) {
   ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
   ctx.strokeStyle = "#334155"; ctx.lineWidth = 7; ctx.lineCap = "round"; ctx.stroke();
 }
-function rug(x, y, w, h, c) { rr(x, y, w, h, 18, c); }
 
 function drawOffice(t) {
-  // floor: light boards
   ctx.fillStyle = "#F5EEDF"; ctx.fillRect(0, 0, W, H);
   ctx.strokeStyle = "#EADFC8"; ctx.lineWidth = 1;
   for (let y = 0; y < H; y += 22) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
-  // rooms get carpet
   ctx.fillStyle = "#E0E7FF"; ctx.fillRect(24, 24, 360, 280);
   ctx.fillStyle = "#CCFBF1"; ctx.fillRect(736, 24, 360, 280);
-  rug(70, 60, 260, 200, "#C7D2FE");
-  rug(800, 70, 250, 180, "#99F6E4");
-  // team floor carpet
+  rr(70, 60, 260, 200, 18, "#C7D2FE"); rr(800, 70, 250, 180, 18, "#99F6E4");
   ctx.fillStyle = "#E2E8F0"; ctx.fillRect(24, 380, W - 48, H - 404);
 
-  // walls with door gaps
   wall(24, 24, 384, 24); wall(24, 24, 24, 304); wall(384, 24, 384, 304); wall(24, 304, 250, 304); wall(310, 304, 384, 304);
   wall(736, 24, 1096, 24); wall(736, 24, 736, 304); wall(1096, 24, 1096, 304); wall(736, 304, 782, 304); wall(842, 304, 1096, 304);
-
-  // windows on the outer wall
   for (const x of [80, 200, 790, 950]) rr(x, 20, 70, 8, 3, "#BAE6FD");
 
-  // room name plates
   const plate = (s, x, y) => { ctx.font = `700 11px ${FONT}`; const w = ctx.measureText(s).width + 16; rr(x, y, w, 20, 6, "#334155"); label(s, x + 8, y + 14, { size: 11, color: "#fff", weight: 700 }); };
   plate("Manager's office", 40, 36); plate("Meeting room", 752, 36); plate("Lounge", 400, 36); plate("Team floor", 40, 392);
 
-  // manager office: desk, lamp, bookshelf, plant
   rr(110, 92, 160, 58, 8, "#A16207"); rr(114, 96, 152, 50, 6, "#CA8A04");
-  rr(168, 100, 44, 10, 3, EM.working ? "#A5F3FC" : "#1E293B");
+  rr(168, 100, 44, 10, 3, EM?.working ? "#A5F3FC" : "#1E293B");
   circle(130, 110, 7, "#FDE68A");
-  chair(190, 178, "#6366F1");
+  chair(MANAGER_HOME.x, MANAGER_HOME.y, "#6366F1");
   rr(330, 64, 22, 190, 4, "#92400E");
   for (let y = 72, i = 0; y < 240; y += 24, i++) rr(334, y, 14, 16, 2, ["#EF4444", "#3B82F6", "#F59E0B", "#10B981"][i % 4]);
   plant(56, 268);
 
-  // meeting room: table, chairs, whiteboard, screen
   rr(800, 30, 240, 8, 3, "#F8FAFC", "#94A3B8");
-  for (const x of [850, 920, 990]) { chair(x, 92, "#0F766E"); chair(x, 218, "#0F766E"); }
+  for (const a of AGENTS) chair(a.meet.x, a.meet.y, "#0F766E");
   rr(818, 118, 210, 72, 22, "#78350F"); rr(824, 124, 198, 60, 18, "#A16207");
   plant(1066, 268);
 
-  // lounge: coffee bar with steam, sofa, table, plants
   rr(420, 62, 280, 34, 8, "#CBD5E1"); rr(440, 66, 30, 26, 5, "#1E293B");
   for (let i = 0; i < 3; i++) { const k = (t / 600 + i / 3) % 1; circle(455 + Math.sin(k * 6) * 3, 62 - k * 18, 2.5 * (1 - k) + .5, `rgba(148,163,184,${1 - k})`); }
   label("Coffee", 480, 84, { size: 11, color: "#334155" });
@@ -523,21 +867,23 @@ function drawOffice(t) {
   circle(560, 150, 24, "#FFFFFF"); circle(560, 150, 6, "#FBBF24");
   plant(410, 270, 12); plant(710, 270, 12);
 
-  // team desks
-  for (const a of AGENTS.slice(1)) {
+  const deskW = Math.min(140, (W - 48) / Math.max(1, DESK_X.length) - 24);
+  for (const a of AGENTS) {
+    if (a === EM) continue;
     const x = a.home.x;
-    rr(x - 70, 470, 140, 56, 8, "#A16207"); rr(x - 66, 474, 132, 48, 6, "#CA8A04");
+    rr(x - deskW / 2, 470, deskW, 56, 8, "#A16207"); rr(x - deskW / 2 + 4, 474, deskW - 8, 48, 6, "#CA8A04");
     rr(x - 26, 478, 52, 11, 3, a.working ? "#A5F3FC" : "#1E293B");     // monitor lights up when working
     if (a.working) rr(x - 26, 478, 52, 11, 3, null, a.shirt);
-    rr(x - 20, 502, 40, 10, 3, "#F1F5F9");                              // keyboard
-    circle(x + 44, 500, 6, "#FFFFFF"); circle(x + 44, 500, 4, "#92400E"); // mug
+    rr(x - 20, 502, 40, 10, 3, "#F1F5F9");
+    circle(x + 38, 500, 6, "#FFFFFF"); circle(x + 38, 500, 4, "#92400E");
     chair(x, 560, a.shirt);
     ctx.font = `600 11px ${FONT}`;
-    const w = ctx.measureText(a.role).width + 14;
+    const name = ctx.measureText(a.name).width + 14 > deskW + 30 ? a.short : a.name;
+    const w = ctx.measureText(name).width + 14;
     rr(x - w / 2, 640, w, 20, 10, "#FFFFFF", "#CBD5E1");
-    label(a.role, x, 654, { size: 11, align: "center", color: "#334155" });
+    label(name, x, 654, { size: 11, align: "center", color: "#334155" });
   }
-  plant(52, 682, 11); plant(1068, 682, 11); plant(560, 682, 11);
+  plant(40, 682, 11); plant(1080, 682, 11);
 }
 
 function drawAgent(a, t) {
@@ -545,20 +891,13 @@ function drawAgent(a, t) {
   const bob = walking ? Math.sin(t / 90) * 1.8 : 0;
   const x = a.x, y = a.y + bob;
   ctx.beginPath(); ctx.ellipse(a.x, a.y + 14, 15, 5, 0, 0, Math.PI * 2); ctx.fillStyle = "rgba(15,23,42,.15)"; ctx.fill();
-  if (walking) {                                                       // little steps
-    const s = Math.sin(t / 90) * 4;
-    circle(x - 6, y + 12 + s, 4, "#334155"); circle(x + 6, y + 12 - s, 4, "#334155");
-  }
-  ctx.beginPath(); ctx.ellipse(x, y + 4, 16, 11, 0, 0, Math.PI * 2); ctx.fillStyle = a.shirt; ctx.fill();  // shoulders
-  circle(x, y - 4, 9, "#F1C7A0");                                                                         // head
-  ctx.beginPath(); ctx.arc(x, y - 6, 9, Math.PI, Math.PI * 2); ctx.fillStyle = a.hair; ctx.fill();       // hair
-  if (a.working && !walking) {                                                                            // typing hands
-    const k = Math.sin(t / 70) * 2;
-    circle(x - 9, y - 13 + k, 3.2, "#F1C7A0"); circle(x + 9, y - 13 - k, 3.2, "#F1C7A0");
-  }
+  if (walking) { const s = Math.sin(t / 90) * 4; circle(x - 6, y + 12 + s, 4, "#334155"); circle(x + 6, y + 12 - s, 4, "#334155"); }
+  ctx.beginPath(); ctx.ellipse(x, y + 4, 16, 11, 0, 0, Math.PI * 2); ctx.fillStyle = a.shirt; ctx.fill();
+  circle(x, y - 4, 9, "#F1C7A0");
+  ctx.beginPath(); ctx.arc(x, y - 6, 9, Math.PI, Math.PI * 2); ctx.fillStyle = a.hair; ctx.fill();
+  if (a.working && !walking) { const k = Math.sin(t / 70) * 2; circle(x - 9, y - 13 + k, 3.2, "#F1C7A0"); circle(x + 9, y - 13 - k, 3.2, "#F1C7A0"); }
   rr(x - 16, y + 18, 32, 16, 8, a.shirt);
   label(a.short, x, y + 30, { size: 10, align: "center", color: "#fff", weight: 700 });
-
   if (a.bubble && a.bubble.until > performance.now()) bubble(x, y - 20, a.bubble.text, a.shirt);
   else if (a.thinking) {
     rr(x - 22, y - 48, 44, 22, 11, "#FFFFFF", "#CBD5E1");
@@ -568,7 +907,8 @@ function drawAgent(a, t) {
 
 function bubble(x, y, s, color) {
   ctx.font = `500 12px ${FONT}`;
-  const text = s.length > 48 ? s.slice(0, 47) + "…" : s;
+  const flat = s.replace(/\s+/g, " ");
+  const text = flat.length > 48 ? flat.slice(0, 47) + "…" : flat;
   const w = Math.min(ctx.measureText(text).width + 20, 340), h = 26;
   const bx = Math.max(14, Math.min(W - w - 14, x - w / 2)), by = y - h - 10;
   ctx.shadowColor = "rgba(15,23,42,.18)"; ctx.shadowBlur = 8; ctx.shadowOffsetY = 2;
@@ -579,7 +919,6 @@ function bubble(x, y, s, color) {
   label(text, bx + 12, by + 17, { size: 12, color: "#1E293B", weight: 500 });
 }
 
-// move each agent through its queue of walks, waits and actions
 function step(a, dt, now) {
   const job = a.queue[0];
   if (!job) return;
@@ -601,8 +940,15 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
-renderTeam(); renderBoard(); renderStatus(); connect(); requestAnimationFrame(frame);
-loadProjects().then(() => { const first = runningProject || projectList[0]?.name; if (first) selectProject(first); });
+(async () => {
+  buildTeam(await api("/api/team").catch(() => []));
+  renderBoard(); renderStatus(); renderCost(); connect(); requestAnimationFrame(frame);
+  await loadProjects().catch(() => {});
+  const first = runningProject || projectList[0]?.name;
+  if (first) await selectProject(first);
+  const byHash = { "#code": "tab-code", "#burndown": "tab-burn" }[location.hash];   // deep link to a tab
+  if (byHash) showTab(byHash);
+})();
 </script>
 </body>
 </html>

@@ -1,0 +1,16 @@
+# docker compose up --build      then open http://localhost:8000
+services:
+  app:
+    build: .
+    env_file: .env
+    ports:
+      - "127.0.0.1:8000:8000"     # reachable from this machine only
+    volumes:
+      - ai-team-data:/data        # projects/, memory.sqlite, logs/
+      # Lets the app start test sandboxes on the host's Docker. This gives the app
+      # control of the host's Docker: only run code you trust.
+      - /var/run/docker.sock:/var/run/docker.sock
+    restart: unless-stopped
+
+volumes:
+  ai-team-data:

@@ -1,36 +1,71 @@
-"""The product team: the Engineering Manager agent and its four team members.
+"""Builds the team from config.yaml.
 
-The Engineering Manager is the main agent. It delegates work to the other
-team members (subagents) with the built-in `task` tool, like a manager
-handing work to their team.
+The Engineering Manager is the main agent. Every other member is its own Deep Agent with:
+  - its own model (config.yaml), prompt (prompts.py) and tools (tools.py),
+  - its own files: builders (engineers, QA) work in their own git worktree; others in the main checkout,
+  - its own memory: a saved conversation per project (thread "<project>::<member>"), so it remembers
+    earlier briefs, and continues exactly where it stopped after a Stop or a crash.
+
+The ActivityMiddleware on every agent reports each step to the office view, tracks cost and
+busy time (model calls + tool calls, not time spent waiting on a delegated member),
+blocks repeated tool calls (loop guard) and checks the Stop button.
 """
 
-import os
+import collections
+import json
+import threading
+import time
 
-from deepagents import create_deep_agent
+from deepagents import GeneralPurposeSubagentProfile, HarnessProfile, create_deep_agent, register_harness_profile
 from deepagents.backends import FilesystemBackend
 from langchain.agents.middleware import AgentMiddleware
 from langchain.chat_models import init_chat_model
+from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.runnables import RunnableLambda
 
+import config
 import events
+import memory
 import project
-from tools import EM, PM, SE1, SE2, TL, make_tools
+import prompts
+from tools import make_tools
 
-SUBAGENT_ROLES = {"product-manager": PM, "tech-lead": TL,
-                  "software-engineer-1": SE1, "software-engineer-2": SE2}
+# Team members delegate only to each other, never to Deep Agents' built-in general-purpose helper.
+for _provider in {m.model.split(":", 1)[0] for m in config.TEAM}:
+    register_harness_profile(_provider, HarnessProfile(
+        general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=False)))
+
 FILE_TOOLS = {"read_file", "write_file", "edit_file", "ls", "glob", "grep"}
+DESCRIPTIONS = {
+    "product": "Researches the BRD, writes requirements and FR tickets, approves new FRs, triages bugs.",
+    "tech_lead": "Writes the design and task breakdown, approves the plan, reviews and merges code, triages bugs.",
+    "engineer": "Builds one assigned ticket at a time: code, tests, pull request.",
+    "qa": "Writes integration tests for merged features and reports bugs, through pull requests.",
+}
+
+
+def cost_usd(model, usage):
+    price = config.PRICING.get(model)
+    if not price or not usage:
+        return 0.0
+    tokens_in, tokens_out = usage.get("input_tokens", 0), usage.get("output_tokens", 0)
+    cached = (usage.get("input_token_details") or {}).get("cache_read", 0) or 0
+    return ((tokens_in - cached) * price["input"] + cached * price.get("cached_input", price["input"])
+            + tokens_out * price["output"]) / 1_000_000
 
 
 class ActivityMiddleware(AgentMiddleware):
-    """Reports what one team member is doing: thinking, delegating, using files."""
+    """Reports, prices and guards every step of one team member."""
 
-    def __init__(self, role):
+    def __init__(self, member):
         super().__init__()
-        self.role = role
+        self.member = member
+        self.recent_calls = collections.deque(maxlen=config.REPEAT_LIMIT)
+        self.model_started = None
 
     @property
     def name(self):
-        return "Activity" + self.role.replace(" ", "")
+        return "Activity" + self.member.slug.replace("-", "")
 
     def _check_stop(self):
         if project.stop_event.is_set():
@@ -38,163 +73,118 @@ class ActivityMiddleware(AgentMiddleware):
 
     def before_model(self, state, runtime):
         self._check_stop()
-        events.emit("thinking", agent=self.role)
+        self.model_started = time.time()
+        events.emit("thinking", agent=self.member.name)
+
+    def after_model(self, state, runtime):
+        msg = state["messages"][-1]
+        if not isinstance(msg, AIMessage):
+            return None
+        usage = msg.usage_metadata or {}
+        usd = cost_usd(self.member.model, usage)
+        totals = memory.add_cost(project.current.name, usd, usage.get("input_tokens", 0), usage.get("output_tokens", 0))
+        busy = self._add_busy(time.time() - (self.model_started or time.time()))
+        events.emit("cost", agent=self.member.name, usd=round(usd, 5), total_usd=round(totals["cost_usd"], 4),
+                    tokens_in=totals["tokens_in"], tokens_out=totals["tokens_out"], busy_min=busy)
+        if msg.text and msg.text.strip():
+            events.emit("said", agent=self.member.name, text=msg.text.strip()[:1500])
+        if config.BUDGET_USD is not None and totals["cost_usd"] > config.BUDGET_USD:
+            events.emit("budget", text=f"Budget of ${config.BUDGET_USD} reached (${totals['cost_usd']:.2f}).")
+            raise project.BudgetExceeded()
+        return None
+
+    def _add_busy(self, seconds):
+        return memory.add_agent_time(project.current.name, self.member.name, max(0.0, seconds))
 
     def wrap_tool_call(self, request, handler):
         self._check_stop()
         call = request.tool_call
         args = call.get("args") or {}
-        member = SUBAGENT_ROLES.get(args.get("subagent_type", ""), "")
+
+        # Loop guard: the same call with the same arguments too many times in a row is blocked.
+        key = (call["name"], json.dumps(args, sort_keys=True, default=str))
+        self.recent_calls.append(key)
+        if len(self.recent_calls) == config.REPEAT_LIMIT and len(set(self.recent_calls)) == 1:
+            events.emit("loop_blocked", agent=self.member.name, text=f"blocked repeated call: {call['name']}")
+            self.recent_calls.clear()
+            return ToolMessage(tool_call_id=call["id"], content=(
+                f"Blocked by the loop guard: you called {call['name']} with the same arguments "
+                f"{config.REPEAT_LIMIT} times in a row. Change your approach, or report what blocks you and stop."))
+
+        target = config.BY_SLUG.get(args.get("subagent_type", ""))
         if call["name"] == "task":
-            events.emit("delegate", agent=self.role, to=member, text=args.get("description", ""))
+            events.emit("delegate", agent=self.member.name, to=target.name if target else "",
+                        text=args.get("description", ""))
         elif call["name"] in FILE_TOOLS:
-            events.emit("file", agent=self.role, op=call["name"],
+            events.emit("file", agent=self.member.name, op=call["name"],
                         path=args.get("file_path") or args.get("path") or args.get("pattern") or "/")
-        result = handler(request)
-        if call["name"] == "task":
-            events.emit("report_back", agent=member, to=self.role)
+        started = time.time()
+        try:
+            result = handler(request)
+        except Exception as e:  # a failing tool must not end the whole run: tell the agent instead
+            events.logger.exception("Tool %s failed", call["name"])
+            problem = f"{call['name']} failed: {type(e).__name__}: {e}"
+            events.emit("tool_error", agent=self.member.name, text=problem[:500])
+            return ToolMessage(tool_call_id=call["id"], status="error",
+                               content=f"Error: {problem}. Fix the input or report it.")
+        finally:
+            if call["name"] != "task":  # delegating is waiting, not working: the member's own time counts
+                self._add_busy(time.time() - started)
+        if call["name"] == "task" and target:
+            events.emit("report_back", agent=target.name, to=self.member.name)
         return result
 
-TEAM_RULES = f"""
-## Team rules (the tools enforce these)
-- Every piece of work has a ticket. Before you work on a ticket, set it 'In Progress'.
-- While you work: add comments on what you did and decided, and log realistic hours.
-- Software Engineers move finished work to 'In Review'. Only the Tech Lead sets 'Done'.
-- A new requirement found during work = an 'FR' ticket. The Product Manager must approve it.
-- A defect found = a 'Bug' ticket. The Tech Lead or Product Manager triages it into the sprint.
-- The BRD is saved at /docs/brd.md. Read it there.
-- Files: use the file tools. Paths start at '/', the root of the code repository.
-  Docs go in /docs/. Code goes in /src/. Tests go in /tests/.
-- Team members: {EM}, {PM}, {TL}, {SE1}, {SE2}.
-- Work may have been interrupted and resumed. Before you start a ticket, check its status,
-  comments and the existing files. Continue the work; never create a ticket that already exists.
-- If you are blocked (missing file, unclear brief), say exactly what is missing in your
-  reply and stop. Do not search for it over and over.
-- End your reply with a short report: tickets touched, status, hours logged, open issues.
-"""
 
-PM_PROMPT = f"""You are the {PM} of a software product team.
-You own the requirements.
-
-When asked to research a BRD:
-1. Read /docs/brd.md carefully. Find goals, users, functional and non-functional requirements,
-   scope limits and open questions.
-2. Write /docs/requirements.md: a summary, a numbered FR list (FR-1, FR-2...)
-   with acceptance criteria, NFRs, and assumptions.
-3. Create one 'FR' ticket per FR (you are the PM, so yours are approved at once).
-   Put the acceptance criteria in the description. Leave them unassigned.
-4. Log your hours on the FR tickets you wrote.
-
-When asked to review approvals:
-- List 'Pending Approval' FRs. Approve only if they fit the BRD's goals and scope; give a reason.
-- List 'Triage' bugs. Set a priority and add real defects to the sprint.
-{TEAM_RULES}"""
-
-TL_PROMPT = f"""You are the {TL} of a software product team.
-You own the technical design and code quality.
-
-When asked to design:
-1. Read /docs/requirements.md and the FR tickets.
-2. Write /docs/design.md: tech stack (keep it simple, Python preferred), file layout,
-   modules and their job, data model, and how each FR maps to code.
-3. Propose a task breakdown: one 'Task' per unit of work, each with a parent FR,
-   an estimate in hours and a suggested engineer. Return the breakdown in your reply.
-   Do not create the Task tickets: the Engineering Manager does that.
-
-When asked to review:
-1. List 'In Review' tickets. Read the code for each one.
-2. Good: comment what you checked, set 'Done', log your review hours.
-3. Not good: comment what must change, set it back to 'In Progress', and create a
-   'Bug' ticket if it is a real defect. Triage new bugs.
-4. Commit any fixes you make with git_commit.
-{TEAM_RULES}"""
-
-ENGINEER_PROMPT = """You are {name}, a Software Engineer on a product team.
-
-For each ticket you are given:
-1. Read the ticket and its parent FR, plus /docs/design.md.
-2. Set the ticket 'In Progress' and add a comment with your approach.
-3. Write clean, working code in /src/ and a small test in /tests/. Read files before
-   you edit them: another engineer may work in the same repository.
-4. Comment what you built, log your hours, set the ticket 'In Review',
-   and commit with git_commit (one commit per ticket).
-5. Found a defect? Create a 'Bug'. Need something the requirements do not cover?
-   Create an 'FR' and wait: do not build it until the PM approves it.
-""" + TEAM_RULES
-
-EM_PROMPT = f"""You are the {EM}. You run the product team and report to the user.
-You do not write code or move tickets yourself. You plan, delegate with the `task`
-tool, track the tickets and report. Only the assignee can move a ticket, so every
-Task must be delegated to its owner.
-
-Delegate only to your team: product-manager, tech-lead, software-engineer-1,
-software-engineer-2. Do not use the general-purpose subagent.
-Give each team member a clear brief: the ticket IDs, what done looks like, and where files are.
-Team members cannot see your conversation: put everything they need in the brief.
-If a team member reports a blocker, fix the cause before you delegate again.
-Never send the same brief more than twice.
-
-Run the project in these phases:
-
-1. Research: the BRD is at /docs/brd.md. Ask the product-manager to research it and create the FRs.
-2. Plan: ask the tech-lead for the design and task breakdown. Then:
-   - Create the 'Task' tickets (with parent FR, estimate, assignee).
-   - Write /docs/plan.md with the task plan (ticket, FR, owner, estimate, order)
-     and the resource plan (each person's role, tickets and total hours).
-     Balance the work between the two engineers.
-   - Check /docs/requirements.md and /docs/design.md exist. If not, send the owner back.
-3. Build: delegate each engineer their tickets. Give independent tickets to both engineers
-   in parallel. Then ask the tech-lead to review 'In Review' tickets.
-   Send rework back to the engineer. Repeat until the sprint is done or stuck.
-4. Approvals: whenever FRs are 'Pending Approval' or bugs are in 'Triage',
-   ask the product-manager to review them, then plan the approved ones.
-5. Close: ask the tech-lead to commit remaining files (including /docs/), then call
-   git_push. Write /docs/status_report.md.
-
-Keep going until every Task is Done. Stop early only if a team member failed
-the same ticket twice; then report it as blocked.
-Log your own planning and coordination hours on the tickets you managed.
-
-Your final reply is your report to the user, with:
-- Status: one line (on track / done / blocked) and why.
-- Summary of what was built.
-- Ticket table: ID, title, owner, status, hours logged.
-- Hours by person.
-- Open FRs, bugs and risks.
-- GitHub push result.
-"""
+_member_locks = collections.defaultdict(threading.Lock)
 
 
-def build_team(workspace, checkpointer):
-    model = init_chat_model(os.getenv("MODEL", "openai:gpt-5.4"), timeout=300)
+def _with_own_memory(member, graph):
+    """Run a member on its own saved conversation for this project, one brief at a time."""
+    limit = config.RECURSION_LIMIT
 
-    def member(name, role, description, prompt):
-        return {"name": name, "description": description, "system_prompt": prompt,
-                "tools": make_tools(role), "middleware": [ActivityMiddleware(role)]}
+    def run(state, config):  # LangChain passes the run config only to a parameter named "config"
+        thread = f"{project.current.name}::{member.slug}"
+        with _member_locks[thread]:
+            result = graph.invoke({"messages": [state["messages"][-1]]}, {
+                "configurable": {"thread_id": thread},
+                "recursion_limit": limit,
+                "callbacks": config.get("callbacks"),
+            })
+        return {"messages": [result["messages"][-1]]}
+    return RunnableLambda(run, name=member.slug)
 
-    subagents = [
-        member("product-manager", PM,
-               "Researches the BRD, writes requirements and FR tickets, approves new FRs, triages bugs.",
-               PM_PROMPT),
-        member("tech-lead", TL,
-               "Writes the technical design and task breakdown, reviews code, sets tickets Done, triages bugs.",
-               TL_PROMPT),
-        member("software-engineer-1", SE1,
-               "Implements assigned Task tickets in code, with tests, then sends them for review.",
-               ENGINEER_PROMPT.format(name=SE1)),
-        member("software-engineer-2", SE2,
-               "Implements assigned Task tickets in code, with tests, then sends them for review.",
-               ENGINEER_PROMPT.format(name=SE2)),
-    ]
 
+def default_model(member):
+    return init_chat_model(member.model, timeout=300)
+
+
+def build_team(proj, model_for=default_model):
+    """Build the whole team for one project. model_for(member) lets tests use a fake model."""
+    subagents = []
+    for member in config.TEAM:
+        if member.kind == "manager":
+            continue
+        root = proj.worktree(member) if member.builds_code else proj.workspace
+        graph = create_deep_agent(
+            model=model_for(member),
+            tools=make_tools(member),
+            system_prompt=prompts.for_member(member),
+            middleware=[ActivityMiddleware(member)],
+            backend=FilesystemBackend(root_dir=root, virtual_mode=True),
+            checkpointer=memory.checkpointer,
+            name=member.slug,
+        )
+        subagents.append({"name": member.slug, "description": DESCRIPTIONS[member.kind],
+                          "runnable": _with_own_memory(member, graph)})
+
+    manager = config.MANAGER
     return create_deep_agent(
-        model=model,
-        tools=make_tools(EM),
-        system_prompt=EM_PROMPT,
+        model=model_for(manager),
+        tools=make_tools(manager),
+        system_prompt=prompts.for_member(manager),
         subagents=subagents,
-        middleware=[ActivityMiddleware(EM)],
-        # Real files on disk, but agents cannot leave the workspace folder.
-        backend=FilesystemBackend(root_dir=workspace, virtual_mode=True),
-        checkpointer=checkpointer,  # SQLite: every step is saved, so runs can resume
-        name="engineering-manager",
+        middleware=[ActivityMiddleware(manager)],
+        backend=FilesystemBackend(root_dir=proj.workspace, virtual_mode=True),
+        checkpointer=memory.checkpointer,  # every step saved: runs resume where they stopped
+        name=manager.slug,
     )

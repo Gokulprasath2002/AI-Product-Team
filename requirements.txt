@@ -1,11 +1,22 @@
+# App
 deepagents
 langchain
 langchain-openai
 langgraph
+langgraph-checkpoint-sqlite
 langsmith
 openpyxl
 python-dotenv
+pyyaml
 fastapi
 uvicorn
 python-multipart
-langgraph-checkpoint-sqlite
+
+# Google Sheets export (only used when tracker_export: sheets)
+gspread
+google-auth
+
+# Tests and lint
+pytest
+httpx
+ruff

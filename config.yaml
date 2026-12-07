@@ -1,0 +1,58 @@
+# AI Product Team settings. Edit this file; no code changes needed.
+
+# ---------------------------------------------------------------- the team
+# kind: manager (exactly one), product, tech_lead, engineer, qa
+# short: the 2-3 letter badge in the office view
+# model: any LangChain "provider:model" string. Overridden for everyone by MODEL in .env, if set.
+#        Default: gpt-5.4-mini for everyone (fast, cheap). For stronger planning and review,
+#        set the Engineering Manager and Tech Lead to "openai:gpt-5.4".
+# To add a third engineer, copy an engineer line and change name and short.
+team:
+  - {name: Engineering Manager, kind: manager,   short: EM,  model: "openai:gpt-5.4-mini"}
+  - {name: Product Manager,     kind: product,   short: PM,  model: "openai:gpt-5.4-mini"}
+  - {name: Tech Lead,           kind: tech_lead, short: TL,  model: "openai:gpt-5.4-mini"}
+  - {name: Software Engineer 1, kind: engineer,  short: SE1, model: "openai:gpt-5.4-mini"}
+  - {name: Software Engineer 2, kind: engineer,  short: SE2, model: "openai:gpt-5.4-mini"}
+  - {name: QA Engineer,         kind: qa,        short: QA,  model: "openai:gpt-5.4-mini"}
+
+# ---------------------------------------------------------------- sprints
+# Time is agent time, measured automatically: a ticket's clock runs while it is In Progress
+# and while the Tech Lead reviews it. Estimates are in agent-minutes, not human hours.
+sprint:
+  capacity_minutes: 60      # agent-minutes of estimated work each person can take per sprint
+  max_sprints: 1            # the manager wraps up the project after this many sprints
+
+# ---------------------------------------------------------------- cost
+# USD per 1M tokens. Check https://openai.com/api/pricing and update.
+# gpt-5.4-mini: from OpenAI's model page. gpt-5.4: from a third-party listing, not confirmed.
+pricing:
+  "openai:gpt-5.4":       {input: 2.50, cached_input: 0.25,  output: 15.00}
+  "openai:gpt-5.4-mini":  {input: 0.75, cached_input: 0.075, output: 4.50}
+budget_usd: null            # null = no limit (cost is still tracked). A number stops the run, resumable.
+
+# ---------------------------------------------------------------- safety nets
+loop_guard:
+  repeat_limit: 3           # the same tool call with the same arguments this many times in a row is blocked
+recursion_limit: 500        # max steps per agent call
+
+# ---------------------------------------------------------------- running tests
+sandbox:
+  image: ai-team-sandbox    # built automatically on first use (python + pytest)
+  timeout_seconds: 120
+  memory: 512m
+  cpus: "1"
+
+# ---------------------------------------------------------------- ticket export
+# The tickets live in memory.sqlite. They are exported after each change to:
+#   excel  -> projects/<project>/sprint_tracker.xlsx
+#   sheets -> Google Sheets (needs GOOGLE_SERVICE_ACCOUNT_FILE and GOOGLE_SHEET_ID in .env)
+tracker_export: excel
+
+# ---------------------------------------------------------------- GitHub
+github:
+  pull_requests: true       # one PR per ticket into the project branch, merged when the Tech Lead approves
+
+# ---------------------------------------------------------------- web app
+server:
+  host: 127.0.0.1           # localhost only. Docker sets 0.0.0.0 inside the container.
+  port: 8000

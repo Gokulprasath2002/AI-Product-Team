@@ -1,219 +1,196 @@
-"""Ticket tracker stored in a local Excel file (sprint_tracker.xlsx).
+"""Tickets, comments, hours, sprints and test results, stored in memory.sqlite.
 
-Sheets:
-  Tickets    - one row per ticket
-  Comments   - every comment, newest last
-  WorkLog    - every hours entry
-  Dashboard  - sprint summary, rebuilt after every change
+Every function works on the current project (project.current).
 
-The file lives in the current project's folder (see project.py).
-To move to Google Sheets later, replace only this file and keep the same
-function names.
+Time is agent time, measured, not guessed: a ticket's clock runs while it is In Progress
+(the assignee working) and while the Tech Lead reviews it. Estimates are in agent-minutes. After each change the
+tickets are exported to Excel or Google Sheets (see exporters.py), so a crash can
+never corrupt the real data: the database is the source of truth.
 """
 
-import threading
-from datetime import datetime
+import time
 
-from openpyxl import Workbook, load_workbook
-from openpyxl.styles import Font, PatternFill
-
+import exporters
+import memory
 import project
 
-SPRINT = "Sprint 1"
-
-TICKET_COLUMNS = [
-    "ID", "Type", "Title", "Description", "Parent", "Assignee", "Reporter",
-    "Status", "Priority", "Estimate_h", "Logged_h", "Sprint", "Created", "Updated",
-]
-COMMENT_COLUMNS = ["Ticket", "Author", "Time", "Comment"]
-WORKLOG_COLUMNS = ["Ticket", "Author", "Hours", "Note", "Time"]
-
 STATUSES = ["Pending Approval", "Triage", "To Do", "In Progress", "In Review", "Done", "Rejected"]
-
-_lock = threading.Lock()  # agents can call tools in parallel
-HEADER_FONT = Font(bold=True, color="FFFFFF")
-HEADER_FILL = PatternFill("solid", fgColor="1F3A5F")
+TYPES = ("Story", "Task", "FR", "Bug")
 
 
-def _file():
-    return project.current.tracker_file
+def _p():
+    return project.current.name
 
 
-def _now():
-    return datetime.now().strftime("%Y-%m-%d %H:%M")
+def _changed():
+    exporters.schedule(_p())
 
 
-def _style_header(ws):
-    for cell in ws[1]:
-        cell.font = HEADER_FONT
-        cell.fill = HEADER_FILL
-
-
-def reset():
-    """Create a fresh, empty tracker file."""
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "Tickets"
-    ws.append(TICKET_COLUMNS)
-    wb.create_sheet("Comments").append(COMMENT_COLUMNS)
-    wb.create_sheet("WorkLog").append(WORKLOG_COLUMNS)
-    wb.create_sheet("Dashboard")
-    for name in ("Tickets", "Comments", "WorkLog"):
-        _style_header(wb[name])
-    _rebuild_dashboard(wb)
-    wb.save(_file())
-
-
-def _rows(ws):
-    header = [c.value for c in ws[1]]
-    return [dict(zip(header, r)) for r in ws.iter_rows(min_row=2, values_only=True)]
-
-
-def _find_row(ws, ticket_id):
-    for row in ws.iter_rows(min_row=2):
-        if row[0].value == ticket_id:
-            return row
-    raise ValueError(f"Ticket {ticket_id} not found")
-
-
-def _set(row, column, value):
-    row[TICKET_COLUMNS.index(column)].value = value
-    row[TICKET_COLUMNS.index("Updated")].value = _now()
-
-
-# ---------- public API ----------
+# ---------------------------------------------------------------- tickets
 
 def create_ticket(ticket_type, title, description, reporter, assignee="", priority="Medium",
-                  estimate_h=0, parent="", status="To Do"):
-    with _lock:
-        wb = load_workbook(_file())
-        ws = wb["Tickets"]
-        ticket_id = f"TKT-{ws.max_row:03d}"  # header is row 1, so first ticket is TKT-001
-        sprint = SPRINT if status not in ("Pending Approval", "Triage") else ""
-        ws.append([ticket_id, ticket_type, title, description, parent, assignee, reporter,
-                   status, priority, estimate_h, 0, sprint, _now(), _now()])
-        _rebuild_dashboard(wb)
-        wb.save(_file())
-        return ticket_id
+                  estimate_min=0, parent="", status="To Do"):
+    sprint = current_sprint() if status not in ("Pending Approval", "Triage") else 0
+    with memory.lock:  # agents create tickets in parallel: pick the id and insert as one step
+        count = memory.query_one("SELECT COUNT(*) AS n FROM tickets WHERE project = ?", (_p(),))["n"]
+        ticket_id = f"TKT-{count + 1:03d}"
+        memory.execute(
+            "INSERT INTO tickets (project, id, type, title, description, parent, assignee, reporter, status, "
+            "priority, estimate_min, sprint, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (_p(), ticket_id, ticket_type, title, description, parent or "", assignee or "", reporter, status,
+             priority, estimate_min or 0, sprint, memory.now(), memory.now()))
+    _changed()
+    return ticket_id
 
 
-def get_ticket(ticket_id):
-    with _lock:
-        wb = load_workbook(_file())
-        row = _find_row(wb["Tickets"], ticket_id)
-        ticket = dict(zip(TICKET_COLUMNS, [c.value for c in row]))
-        ticket["comments"] = [c for c in _rows(wb["Comments"]) if c["Ticket"] == ticket_id]
-        return ticket
+def get_ticket(ticket_id, with_history=True):
+    t = memory.query_one("SELECT * FROM tickets WHERE project = ? AND id = ?", (_p(), ticket_id))
+    if not t:
+        raise ValueError(f"Ticket {ticket_id} not found")
+    if with_history:
+        t["comments"] = memory.query("SELECT author, time, text FROM comments WHERE project = ? AND ticket = ?",
+                                     (_p(), ticket_id))
+        t["worklog"] = memory.query("SELECT author, minutes, note, time FROM worklog "
+                                    "WHERE project = ? AND ticket = ?", (_p(), ticket_id))
+        t["tests"] = memory.query("SELECT author, passed, summary, time FROM test_runs "
+                                  "WHERE project = ? AND ticket = ?", (_p(), ticket_id))
+    return t
 
 
-def list_tickets(status="", assignee="", ticket_type=""):
-    with _lock:
-        wb = load_workbook(_file())
-        tickets = _rows(wb["Tickets"])
-    return [
-        t for t in tickets
-        if (not status or t["Status"] == status)
-        and (not assignee or t["Assignee"] == assignee)
-        and (not ticket_type or t["Type"] == ticket_type)
-    ]
+def list_tickets(status="", assignee="", ticket_type="", sprint=None, parent=""):
+    sql, args = "SELECT * FROM tickets WHERE project = ?", [_p()]
+    for column, value in (("status", status), ("assignee", assignee), ("type", ticket_type), ("parent", parent)):
+        if value:
+            sql += f" AND {column} = ?"
+            args.append(value)
+    if sprint is not None:
+        sql += " AND sprint = ?"
+        args.append(sprint)
+    return memory.query(sql + " ORDER BY id", args)
 
 
-def update_ticket(ticket_id, **fields):
-    """Set any ticket columns, e.g. update_ticket('TKT-001', Status='Done')."""
-    with _lock:
-        wb = load_workbook(_file())
-        row = _find_row(wb["Tickets"], ticket_id)
-        for column, value in fields.items():
-            _set(row, column, value)
-        _rebuild_dashboard(wb)
-        wb.save(_file())
+def update_ticket(ticket_id, by="", **fields):
+    """Change ticket fields. A status change also runs the ticket's clock (see top of file)."""
+    t = get_ticket(ticket_id, with_history=False)  # fails if missing
+    new = fields.get("status")
+    if new and new != t["status"]:
+        _stop_clock(t, by)
+        # The clock starts when the assignee picks the ticket up, not when a reviewer sends it back.
+        fields["clock_started"] = time.time() if new == "In Progress" and by == t["assignee"] else 0
+    sets = ", ".join(f"{k} = ?" for k in fields)
+    memory.execute(f"UPDATE tickets SET {sets}, updated = ? WHERE project = ? AND id = ?",
+                   (*fields.values(), memory.now(), _p(), ticket_id))
+    _changed()
+
+
+def start_clock(ticket_id):
+    """Start the clock if it is not running: a review starts, or a builder resumes rework."""
+    memory.execute("UPDATE tickets SET clock_started = ? WHERE project = ? AND id = ? AND clock_started = 0",
+                   (time.time(), _p(), ticket_id))
+
+
+def _stop_clock(t, by):
+    """Add the time since the clock started to the ticket's log."""
+    if not t["clock_started"]:
+        return
+    minutes = round((time.time() - t["clock_started"]) / 60, 1)
+    who = t["assignee"] if t["status"] == "In Progress" else (by or t["assignee"])
+    what = "working" if t["status"] == "In Progress" else "reviewing"
+    _log_minutes(t, who, minutes, f"measured: {what} ({t['status']})")
+
+
+def _log_minutes(t, author, minutes, note):
+    memory.execute("INSERT INTO worklog (project, ticket, author, minutes, note, time) VALUES (?, ?, ?, ?, ?, ?)",
+                   (_p(), t["id"], author, minutes, note, memory.now()))
+    memory.execute("UPDATE tickets SET logged_min = ? WHERE project = ? AND id = ?",
+                   (round((t["logged_min"] or 0) + minutes, 1), _p(), t["id"]))
 
 
 def add_comment(ticket_id, author, text):
-    with _lock:
-        wb = load_workbook(_file())
-        _find_row(wb["Tickets"], ticket_id)  # fails if the ticket does not exist
-        wb["Comments"].append([ticket_id, author, _now(), text])
-        wb.save(_file())
+    get_ticket(ticket_id, with_history=False)
+    memory.execute("INSERT INTO comments VALUES (?, ?, ?, ?, ?)", (_p(), ticket_id, author, memory.now(), text))
+    _changed()
 
 
-def log_hours(ticket_id, author, hours, note):
-    with _lock:
-        wb = load_workbook(_file())
-        row = _find_row(wb["Tickets"], ticket_id)
-        logged = row[TICKET_COLUMNS.index("Logged_h")].value or 0
-        _set(row, "Logged_h", round(logged + hours, 2))
-        wb["WorkLog"].append([ticket_id, author, hours, note, _now()])
-        _rebuild_dashboard(wb)
-        wb.save(_file())
+# ---------------------------------------------------------------- tests
+
+def record_test(ticket_id, author, passed, summary):
+    memory.execute("INSERT INTO test_runs VALUES (?, ?, ?, ?, ?, ?)",
+                   (_p(), ticket_id, author, int(passed), summary[:4000], memory.now()))
+
+
+def last_test_passed(ticket_id):
+    row = memory.query_one("SELECT passed FROM test_runs WHERE project = ? AND ticket = ? ORDER BY rowid DESC LIMIT 1",
+                           (_p(), ticket_id))
+    return bool(row and row["passed"])
+
+
+# ---------------------------------------------------------------- sprints
+
+def current_sprint():
+    row = memory.query_one("SELECT number FROM sprints WHERE project = ? AND status = 'active' "
+                           "ORDER BY number DESC LIMIT 1", (_p(),))
+    return row["number"] if row else 0
+
+
+def list_sprints():
+    return memory.query("SELECT * FROM sprints WHERE project = ? ORDER BY number", (_p(),))
+
+
+def start_sprint(goal):
+    with memory.lock:
+        number = len(list_sprints()) + 1
+        memory.execute("INSERT INTO sprints VALUES (?, ?, ?, 'active', ?, '')", (_p(), number, goal, memory.now()))
+    memory.update_project(_p(), sprint=number)
+    _changed()
+    return number
+
+
+def close_sprint(number):
+    memory.execute("UPDATE sprints SET status = 'closed', closed = ? WHERE project = ? AND number = ?",
+                   (memory.now(), _p(), number))
+    _changed()
+
+
+def sprint_load(number):
+    """Estimated agent-minutes per assignee in a sprint."""
+    rows = memory.query("SELECT assignee, SUM(estimate_min) AS minutes FROM tickets WHERE project = ? AND sprint = ? "
+                        "AND status NOT IN ('Rejected') GROUP BY assignee", (_p(), number))
+    return {r["assignee"]: r["minutes"] or 0 for r in rows}
+
+
+# ---------------------------------------------------------------- views
+
+BOARD_FIELDS = ("id", "type", "title", "assignee", "status", "estimate_min", "logged_min", "clock_started",
+                "sprint", "pr_url")
+
+
+def board():
+    return [{k: t[k] for k in BOARD_FIELDS} for t in list_tickets()]
 
 
 def dashboard_text():
-    """Plain-text sprint summary for the agents."""
     tickets = list_tickets()
-    lines = [f"{SPRINT} dashboard ({len(tickets)} tickets)"]
+    sprint = current_sprint()
+    lines = [f"Sprint {sprint or '-'} dashboard ({len(tickets)} tickets)"]
     for status in STATUSES:
-        ids = [t["ID"] for t in tickets if t["Status"] == status]
+        ids = [t["id"] for t in tickets if t["status"] == status]
         if ids:
             lines.append(f"  {status}: {len(ids)} -> {', '.join(ids)}")
-    for person, stats in _by_assignee(tickets).items():
-        lines.append(f"  {person}: {stats['done']}/{stats['total']} done, "
-                     f"{stats['logged']}h logged of {stats['estimate']}h estimated")
-    return "\n".join(lines)
-
-
-# ---------- dashboard sheet ----------
-
-def _by_assignee(tickets):
-    stats = {}
+    people = {}
     for t in tickets:
-        s = stats.setdefault(t["Assignee"] or "Unassigned",
-                             {"total": 0, "done": 0, "estimate": 0, "logged": 0})
+        s = people.setdefault(t["assignee"] or "Unassigned", {"total": 0, "done": 0, "est": 0, "logged": 0})
         s["total"] += 1
-        s["done"] += t["Status"] == "Done"
-        s["estimate"] += t["Estimate_h"] or 0
-        s["logged"] = round(s["logged"] + (t["Logged_h"] or 0), 2)
-    return stats
-
-
-def _rebuild_dashboard(wb):
-    ws = wb["Dashboard"]
-    ws.delete_rows(1, ws.max_row)
-    tickets = _rows(wb["Tickets"])
-
-    ws.append([f"{SPRINT} Dashboard", f"Updated {_now()}"])
-    ws["A1"].font = Font(bold=True, size=14)
-    ws.append([])
-
-    ws.append(["Status", "Tickets"])
-    _style_row(ws)
-    for status in STATUSES:
-        ws.append([status, sum(t["Status"] == status for t in tickets)])
-    ws.append([])
-
-    ws.append(["Assignee", "Tickets", "Done", "Estimate (h)", "Logged (h)"])
-    _style_row(ws)
-    for person, s in _by_assignee(tickets).items():
-        ws.append([person, s["total"], s["done"], s["estimate"], s["logged"]])
-    ws.append([])
-
-    ws.append(["Type", "Tickets"])
-    _style_row(ws)
-    for ticket_type in ("Story", "Task", "FR", "Bug"):
-        ws.append([ticket_type, sum(t["Type"] == ticket_type for t in tickets)])
-
-    ws.column_dimensions["A"].width = 24
-    for col in "BCDE":
-        ws.column_dimensions[col].width = 14
-
-
-def _style_row(ws):
-    for cell in ws[ws.max_row]:
-        cell.font = HEADER_FONT
-        cell.fill = HEADER_FILL
-
-
-def read_board(path):
-    """Tickets from any tracker file (used to show old projects)."""
-    wb = load_workbook(path, read_only=True)
-    return [{k: t[k] for k in ("ID", "Type", "Title", "Assignee", "Status")} for t in _rows(wb["Tickets"])]
+        s["done"] += t["status"] == "Done"
+        s["est"] += t["estimate_min"] or 0
+        s["logged"] += t["logged_min"] or 0
+    for person, s in people.items():
+        lines.append(f"  {person}: {s['done']}/{s['total']} done, {round(s['logged'], 1)} min measured "
+                     f"of {s['est']} min estimated")
+    busy = memory.agent_minutes(_p())
+    if busy:
+        lines.append("  Busy time (all work, measured): " + ", ".join(f"{k} {v} min" for k, v in busy.items()))
+    if sprint:
+        load = sprint_load(sprint)
+        lines.append(f"  Sprint {sprint} load: " + ", ".join(f"{k or 'Unassigned'} {v} min" for k, v in load.items()))
+    return "\n".join(lines)

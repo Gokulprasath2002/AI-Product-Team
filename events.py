@@ -11,13 +11,14 @@ import asyncio
 import json
 import logging
 import threading
+import time
 from datetime import date, datetime
-from pathlib import Path
 
 import memory
 import project
+from config import DATA
 
-LOG_DIR = Path(__file__).parent / "logs"
+LOG_DIR = DATA / "logs"
 KEEP_DAYS = 14  # older log files are deleted
 
 
@@ -65,7 +66,7 @@ _subscribers = []  # (event loop, queue) per open browser
 def emit(kind, agent="", **data):
     """Record one event for the current project and send it to every open browser."""
     name = project.current.name if project.current else ""
-    event = {"kind": kind, "agent": agent, "project": name,
+    event = {"kind": kind, "agent": agent, "project": name, "ts": round(time.time(), 3),
              "time": datetime.now().strftime("%H:%M:%S"), **data}
     level = logging.ERROR if kind == "error" else logging.INFO
     logger.log(level, "%s | %s | %s | %s", name or "-", kind, agent or "-",

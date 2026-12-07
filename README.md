@@ -1,9 +1,9 @@
 # AI Product Team
 
-Drop in a Business Requirement Document (BRD). A team of five AI agents plans the work, writes tickets, builds the code, reviews it, and reports back to you. You watch them work in a live 2D office.
+Drop in a Business Requirement Document (BRD). A team of six AI agents researches it, plans the work in sprints, gets the plan approved, builds the code through pull requests, tests it in a sandbox, reviews it, and reports back. You watch them work in a live 2D office.
 
 ```
-BRD  →  Engineering Manager  →  Product Manager · Tech Lead · 2 Software Engineers  →  code + tickets + report
+BRD → Engineering Manager → Product Manager · Tech Lead · 2 Software Engineers · QA Engineer → code + tickets + report
 ```
 
 Built with [LangChain Deep Agents](https://github.com/langchain-ai/deepagents), LangGraph, FastAPI and OpenAI models.
@@ -16,23 +16,26 @@ Built with [LangChain Deep Agents](https://github.com/langchain-ai/deepagents), 
 2. [What happens in a run](#2-what-happens-in-a-run)
 3. [The team](#3-the-team)
 4. [Team rules (enforced in code)](#4-team-rules-enforced-in-code)
-5. [The office view](#5-the-office-view)
-6. [Projects, memory, stop and resume](#6-projects-memory-stop-and-resume)
-7. [Tickets and the sprint dashboard](#7-tickets-and-the-sprint-dashboard)
-8. [Logs and tracing](#8-logs-and-tracing)
-9. [GitHub](#9-github)
-10. [Configuration](#10-configuration)
-11. [Command line](#11-command-line)
-12. [File structure](#12-file-structure)
-13. [How the code works, step by step](#13-how-the-code-works-step-by-step)
-14. [Troubleshooting](#14-troubleshooting)
-15. [Known limits](#15-known-limits)
+5. [Code, pull requests and tests](#5-code-pull-requests-and-tests)
+6. [The web app](#6-the-web-app)
+7. [Projects, memory, stop, resume and change requests](#7-projects-memory-stop-resume-and-change-requests)
+8. [Tickets, sprints and the tracker](#8-tickets-sprints-and-the-tracker)
+9. [Cost and safety nets](#9-cost-and-safety-nets)
+10. [Logs and tracing](#10-logs-and-tracing)
+11. [Configuration](#11-configuration)
+12. [Command line](#12-command-line)
+13. [Docker](#13-docker)
+14. [Tests and CI](#14-tests-and-ci)
+15. [File structure](#15-file-structure)
+16. [How the code works, step by step](#16-how-the-code-works-step-by-step)
+17. [Troubleshooting](#17-troubleshooting)
+18. [Known limits](#18-known-limits)
 
 ---
 
 ## 1. Quick start
 
-You need Python 3.11+, git, and an OpenAI API key.
+You need Python 3.11+, git, Docker (for running the team's tests) and an OpenAI API key.
 
 ```bash
 # 1. Get the code
@@ -41,7 +44,7 @@ cd AI-Product-Team
 
 # 2. Create a virtual environment and install the packages
 python3 -m venv venv
-venv/bin/pip install -r requirements.txt
+venv/bin/python -m pip install -r requirements.txt
 
 # 3. Add your keys
 cp .env.example .env
@@ -53,7 +56,9 @@ venv/bin/python server.py
 # 5. Open http://localhost:8000 and drop brd/sample_brd.md into the box
 ```
 
-A full run takes about 10 to 30 minutes, depending on the BRD and the model.
+A full run takes about 15 to 45 minutes, depending on the BRD and the models. Without Docker everything works except running tests, so tickets cannot pass review.
+
+> Moved the folder? A venv stores its own path. If `venv/bin/pip` fails with "bad interpreter", delete `venv/` and repeat step 2.
 
 ---
 
@@ -63,287 +68,363 @@ A full run takes about 10 to 30 minutes, depending on the BRD and the model.
 flowchart LR
     U[You drop a BRD] --> EM[Engineering Manager]
     EM -->|1 Research| PM[Product Manager]
-    PM -->|requirements.md + FR tickets| EM
     EM -->|2 Design| TL[Tech Lead]
-    TL -->|design.md + task breakdown| EM
-    EM -->|3 Plan: Task tickets + plan.md| EM
-    EM -->|4 Build| SE1[Software Engineer 1]
-    EM -->|4 Build| SE2[Software Engineer 2]
-    SE1 -->|code + tests, In Review| TL
-    SE2 -->|code + tests, In Review| TL
-    TL -->|Done or rework| EM
-    EM -->|5 Close: push + status report| U
+    EM -->|3 Plan| EM
+    TL -->|4 Approve plan| EM
+    EM -->|5 Sprint: one ticket per brief| SE[Engineers + QA]
+    SE -->|pull request| TL
+    TL -->|merge or rework| EM
+    EM -->|6 Close: tests, report, push| U
 ```
 
 | Phase | Who | Output |
 |---|---|---|
 | 1. Research | Product Manager | `docs/requirements.md`, one **FR** ticket per requirement |
-| 2. Design | Tech Lead | `docs/design.md`, a task breakdown with estimates |
-| 3. Plan | Engineering Manager | **Task** tickets with owners, `docs/plan.md` (task plan + resource plan) |
-| 4. Build | Software Engineers | Code in `src/`, tests in `tests/`, one git commit per ticket |
-| 4. Review | Tech Lead | Each ticket set to **Done** or sent back for rework |
-| 4. Approvals | Product Manager | New FRs approved or rejected, new bugs triaged into the sprint |
-| 5. Close | Engineering Manager | Push to GitHub, `docs/status_report.md`, final report to you |
+| 2. Design | Tech Lead | `docs/design.md`, a task breakdown with estimates and owners |
+| 3. Plan | Engineering Manager | **Task** tickets, `docs/plan.md` (task plan + resource plan), sized to sprint capacity |
+| 4. Plan approval | Tech Lead, then Engineering Manager | Both must call `approve_plan`. No code starts before that. |
+| 5. Sprint (default 1) | Everyone | Sprint goal, stand-ups, tickets built on branches, tested, reviewed, merged |
+| 6. Close | Tech Lead, Engineering Manager | Tests on the merged code, `docs/status_report.md`, push, final report |
 
-Along the way, every agent comments on tickets and logs hours, like a real team.
+Along the way every agent comments on tickets, and the time each agent spends is measured automatically (see [Time](#time-is-agent-time)). New FRs go to the PM for approval. New bugs go to triage and, if accepted, into the sprint.
 
 ---
 
 ## 3. The team
 
-The **Engineering Manager** is the main agent. The other four are **subagents**: the manager hands them work with Deep Agents' built-in `task` tool. A subagent only sees the brief the manager gives it, not the manager's conversation.
+The team is defined in `config.yaml`. Add a third engineer by copying a line.
 
-| Role | Job | Its own tools (besides the shared ones) |
-|---|---|---|
-| Engineering Manager | Plans, delegates, tracks, reports. Never writes code or moves tickets. | `assign_ticket`, `git_push` |
-| Product Manager | Owns requirements. Approves new FRs, triages bugs. | `update_status`, `approve_fr`, `triage_bug` |
-| Tech Lead | Owns design and code quality. Reviews work, sets Done. | `update_status`, `assign_ticket`, `triage_bug`, `git_commit` |
-| Software Engineer 1 and 2 | Build tickets with tests, then send them for review. | `update_status`, `git_commit` |
+| Member | Model | Job | Own tools (besides the shared ones) |
+|---|---|---|---|
+| Engineering Manager | gpt-5.4-mini | Plans, delegates, runs sprints, reports. Never writes code or moves tickets. | `assign_ticket`, `plan_sprint`, `close_sprint`, `standup`, `approve_plan`, `commit_docs`, `git_push` |
+| Product Manager | gpt-5.4-mini | Requirements. Approves FRs, triages bugs. | `update_status`, `approve_fr`, `triage_bug`, `commit_docs` |
+| Tech Lead | gpt-5.4-mini | Design, plan approval, code review, merges. | `update_status`, `assign_ticket`, `approve_plan`, `triage_bug`, `commit_docs`, `run_tests`, `review_ticket`, `read_ticket_file`, `approve_ticket`, `request_changes` |
+| Software Engineer 1, 2 | gpt-5.4-mini | Build one ticket at a time with tests. | `start_ticket`, `commit_files`, `sync_with_base`, `run_tests`, `submit_for_review`, `read_ticket_file` |
+| QA Engineer | gpt-5.4-mini | Integration tests, bug reports. | Same as engineers |
 
-**Shared tools** (everyone): `create_ticket`, `list_tickets`, `get_ticket`, `add_comment`, `log_hours`, `sprint_dashboard`.
+**Shared tools:** `create_ticket`, `list_tickets`, `get_ticket`, `add_comment`, `sprint_dashboard`.
 
-**File tools** (everyone, from Deep Agents): `read_file`, `write_file`, `edit_file`, `ls`, `glob`, `grep`. They work only inside the project's `workspace/` folder. An agent cannot read or write anything outside it.
+**File tools** (from Deep Agents): `read_file`, `write_file`, `edit_file`, `ls`, `glob`, `grep`. Engineers and QA work in their **own git worktree**. Everyone else works in the project's main checkout. Nobody can reach files outside the project.
+
+**Own memory.** Each member keeps its own saved conversation per project (thread `<project>::<member>`). A member remembers earlier briefs, and continues exactly where it stopped after a Stop or a crash.
 
 ---
 
 ## 4. Team rules (enforced in code)
 
-The prompts describe the rules, and `tools.py` **enforces** them, so an agent cannot skip a step even if it tries.
+The prompts describe the rules. `tools.py` **enforces** them, so an agent cannot skip a step.
 
-| Rule | What happens if broken |
+| Rule | If broken |
 |---|---|
-| Only a ticket's assignee can move it | `Blocked: only the assignee ... can move TKT-005` |
-| The Tech Lead may move a ticket out of review | (the reviewer exception) |
-| Engineers cannot set **Done** | They must set **In Review**. The Tech Lead sets Done. |
-| No **In Review** / **Done** without logged hours | `Blocked: log your hours first` |
-| No **In Review** without a commit for that ticket | `Blocked: no commit for TKT-005 yet` |
-| An FR raised by anyone but the PM waits for approval | Status `Pending Approval`. Nobody can start it until the PM approves. |
-| A new Bug waits for triage | Status `Triage`. The Tech Lead or PM adds it to the sprint or rejects it. |
+| No building before both the EM and the TL approve the plan | `Blocked: the plan is not approved yet` |
+| A ticket must be in the active sprint to start | `Blocked: ... not in the active sprint` |
+| A sprint cannot exceed each person's capacity (60 agent-minutes) | `plan_sprint` refuses: `over capacity` |
+| Only the assignee starts a ticket | `Blocked: ... assigned to X, not you` |
+| Submit for review needs commits and passing tests | `Blocked: no commits; tests have not passed` |
+| Engineers cannot set **Done** | Only the Tech Lead's `approve_ticket` does, after tests pass and the merge works |
+| An FR from anyone but the PM waits for approval | Status `Pending Approval` |
+| A new Bug waits for triage | Status `Triage`; the TL or PM adds it to the sprint or rejects it |
+| A parent FR closes when all its tasks are Done | Automatic |
 
-Ticket statuses: `Pending Approval` → `Triage` → `To Do` → `In Progress` → `In Review` → `Done` (or `Rejected`).
+Statuses: `Pending Approval` · `Triage` · `To Do` · `In Progress` · `In Review` · `Done` · `Rejected`.
 
 ---
 
-## 5. The office view
+## 5. Code, pull requests and tests
 
-Open `http://localhost:8000`.
+**Git layout per project**
 
-**Left: the office floor**
-
-| Place | Who |
+| Branch | Holds |
 |---|---|
-| Manager's office | Engineering Manager's desk |
-| Team floor | Four desks: PM, Tech Lead, SE1, SE2 |
-| Meeting room | Kickoff at the start, wrap-up at the end |
-| Lounge | Coffee bar and sofa (for looks) |
+| `project/<name>` | The merged project. This is what you get. |
+| `ticket/TKT-00N` | One ticket's work, in the builder's worktree |
 
-What the workers do:
+**The flow for one ticket**
+
+1. `start_ticket` checks out `ticket/TKT-00N` in the builder's worktree.
+2. The builder writes code in `src/` and pytest tests in `tests/`.
+3. `run_tests` runs the tests in the Docker sandbox and records the result on the ticket.
+4. `commit_files` commits **only the listed files**.
+5. `submit_for_review` checks the rules, sets **In Review**, and with GitHub on, pushes the branch and opens a pull request.
+6. The Tech Lead reads the diff (`review_ticket`), then either `request_changes` (back to In Progress) or `approve_ticket`: runs the tests again, merges (the PR on GitHub, or a local merge), sets **Done**.
+
+**The test sandbox** (`sandbox.py`). Code goes into a fresh container as a tar stream. Nothing on your disk is mounted. The container has no network, 512 MB memory, 1 CPU, a read-only root, a 120 s limit, and is deleted afterwards. The image (`python:3.12-slim` + pytest) is built on first use.
+
+**GitHub.** With `GITHUB_REPO_URL` and `GITHUB_TOKEN` in `.env`, each project gets its own branch `project/<name>` on the repo, each ticket a pull request into it, and the manager pushes at the end. This repo's `main` holds the app's own code. Without GitHub, the same flow runs with local merges.
+
+The token is only used inside git and API calls. It is never written to git config and is masked in all output. Use a fine-grained token with **Contents** and **Pull requests: read and write** on that one repo.
+
+---
+
+## 6. The web app
+
+Open `http://localhost:8000`. Three tabs on the left, controls on the right.
+
+**Office tab.** A floor plan: manager's office, meeting room, lounge, and one desk per team member (laid out from `config.yaml`).
 
 | You see | It means |
 |---|---|
-| Everyone walks to the meeting room | A run started (kickoff) or finished (wrap-up) |
-| The manager walks to a desk and talks | The manager is delegating work (`task` tool) |
-| A worker walks to the manager's office | The worker finished and is reporting back |
-| Animated dots above a head | The agent is thinking (waiting on the model) |
-| Lit monitor, moving hands | The agent is working: writing files, updating tickets |
-| Speech bubble | The latest action, e.g. `writing /src/cli.py`, `TKT-004: In Progress -> In Review` |
-| The Tech Lead walks to an engineer | A code review: approved or sent back for rework |
+| Everyone walks to the meeting room | Kickoff, sprint start or close, stand-up, wrap-up, change request |
+| A worker walks to another's desk and talks | Delegating a brief |
+| A worker walks to the manager | Reporting back |
+| Dots above a head | Thinking (waiting on the model) |
+| Lit monitor, moving hands | Working: files, tickets, tests |
+| Speech bubble | What the agent just said or did |
+| The Tech Lead walks to an engineer | Review result: merged or rework |
 
-**Right: the side panel**
+Click a worker (on the floor or in the Team list) to see their model, cost, current activity, last message and recent steps.
+
+**Code tab.** Pick a branch, browse its files, read any file. Click a commit to see its diff.
+
+**Download code (ZIP).** One click gets the merged project: code, tests, docs and a `README.md` the Tech Lead writes at close, explaining how to install, run and test it. Mid-run, the ZIP holds what is merged so far. No git history is included.
+
+**Burndown tab.** Remaining estimated agent-minutes and measured agent-minutes over time, with a hover readout and a table view.
+
+**Right panel**
 
 - **Start a project:** drop a `.md` or `.txt` BRD, or click to browse.
-- **Projects:** every project with its status. Click one to see it. **Stop** and **Resume from last step** appear here.
-- **Team:** what each person is doing right now.
-- **Sprint board:** ticket counts by status and the ticket list.
-- **Activity:** a live feed of every action, newest first.
-- **Read the manager's report:** appears when a run finishes.
+- **Projects:** every project with status and cost. Buttons: **Download code (ZIP)**, **Stop**, **Resume from last step**, **Manager's report**, **Request a change**, **Delete project**.
+- **Team:** what each member is doing now.
+- **Sprint board:** counts by status, measured vs estimated minutes, and every ticket. Click an ID for its description, comments, measured time, test runs and PR link.
+- **Activity:** a live feed of every action.
+
+**Replay.** For a finished or stopped project, pick a speed (1× to 40×) and press **Play** to watch the whole run again, animated, at the real pace scaled.
+
+The header shows the run's live **cost** and **status**. The app accepts requests only from `localhost` (this also blocks DNS-rebinding attacks).
 
 ---
 
-## 6. Projects, memory, stop and resume
+## 7. Projects, memory, stop, resume and change requests
 
-### One folder per BRD
-
-Every upload creates a new project:
+**One folder per BRD**
 
 ```
 projects/
   20261207-101500-expense-tracker/      ← <date>-<time>-<BRD file name>
-    workspace/                          ← the code repository the team writes
-      docs/brd.md                       ← your BRD
-      docs/requirements.md, design.md, plan.md, status_report.md
+    workspace/                          ← git repo, branch project/<name>
+      docs/brd.md, requirements.md, design.md, plan.md, status_report.md
       src/  tests/
-    sprint_tracker.xlsx                 ← this project's tickets
+    worktrees/<member>/                 ← each builder's own checkout
+    sprint_tracker.xlsx                 ← the tracker export
 ```
 
-### Agent memory: `memory.sqlite`
+**Memory: `memory.sqlite`**
 
-One shared SQLite file holds three things:
+| Holds | Why |
+|---|---|
+| LangGraph checkpoints, one thread per project and per member | Resume exactly where a run stopped |
+| `projects` | Status, report, cost, tokens, plan approvals, sprint |
+| `tickets`, `comments`, `worklog`, `sprints`, `test_runs` | The tracker's source of truth |
+| `events` | Every event the office shows, for history and replay |
 
-| Table | What it stores | Why |
+**Stop and resume**
+
+| How it stopped | Then |
+|---|---|
+| **Stop** button | Agents stop before their next step. Status `stopped`. |
+| Ctrl+C or a crash | On the next start, a `running` project becomes `stopped`. |
+| An error | Status `failed`. It can also be resumed. |
+
+**Resume from last step** continues the saved conversations. Nothing resumes on its own. One project runs at a time.
+
+**Change requests.** On a finished project, **Request a change** and describe it. The team plans it as new FRs and tasks, the plan needs approval again, then they build it, with full memory of the project. Requests are saved in `docs/change_requests.md`.
+
+---
+
+## 8. Tickets, sprints and the tracker
+
+Tickets live in `memory.sqlite`. After each change they are exported (3 s debounce):
+
+| `tracker_export` | Where |
+|---|---|
+| `excel` (default) | `projects/<name>/sprint_tracker.xlsx` |
+| `sheets` | Google Sheets, one tab per project and sheet |
+
+Sheets: **Tickets**, **Comments**, **WorkLog**, **Dashboard**.
+
+**Google Sheets setup:** create a service account in Google Cloud, download its JSON key, share your sheet with the service account's email as Editor, then set `GOOGLE_SERVICE_ACCOUNT_FILE`, `GOOGLE_SHEET_ID` and `TRACKER_EXPORT=sheets` in `.env`.
+
+### Time is agent time
+
+All time is the agents' real time, not human hours.
+
+| | How |
+|---|---|
+| Estimates | In agent-minutes: how long an AI agent takes. A small ticket is about 5–15 minutes. |
+| Measured time | Automatic. A ticket's clock runs while its owner works on it (In Progress) and while the Tech Lead reviews it. Waiting for someone is not counted. |
+| Live clock | A running ticket shows ⏱ and its time ticks on the board every few seconds. |
+| Busy time per member | Every agent's own model calls and tool calls, measured. Covers all work, including research, design and planning that is not on a ticket. Waiting on a delegated member is not counted. Shown in the Team list, the worker pop-up and `sprint_dashboard`. |
+| Sprint capacity | 60 agent-minutes of estimated work per person (`capacity_minutes`). |
+
+**Sprints.** The manager starts a sprint with a goal and tickets (`plan_sprint`), runs stand-ups (`standup`), and closes it (`close_sprint`). Unfinished tickets carry over to the next sprint. At most `max_sprints` per run (default 1, so the plan is scoped to fit one sprint).
+
+---
+
+## 9. Cost and safety nets
+
+| Net | What it does | Setting |
 |---|---|---|
-| LangGraph checkpoints | Every step of every run (messages, tool calls, results), keyed by project name | Resume exactly where a run stopped |
-| `projects` | Name, BRD, status, final report, dates | The project list in the sidebar |
-| `events` | Every event the office shows | Replay any project's history |
+| Cost tracking | Tokens × price after every model call; shown live in the header, per worker, per project | `pricing` in `config.yaml` |
+| Budget | Stops the run (resumable) when spent | `budget_usd` (default `null` = no limit) |
+| Loop guard | The same tool call with the same arguments 3 times in a row is blocked; the agent is told to change approach | `loop_guard.repeat_limit` |
+| Step limit | Max steps per agent call | `recursion_limit` |
+| Model timeout | A model call taking over 300 s fails | `agents.py` |
 
-Project status: `running` · `stopped` · `failed` · `finished`.
-
-### Stop and resume
-
-| How it stopped | What happens |
-|---|---|
-| **Stop** button | The agents stop before their next step. Status becomes `stopped`. |
-| **Ctrl+C** or a crash | On the next start, a project still marked `running` becomes `stopped`. |
-| An error | Status becomes `failed`. It can also be resumed. |
-
-Click **Resume from last step** (or run `python main.py --resume <name>`). The manager continues from the last saved step. Any delegation that was cut off mid-way runs again, but the agents are told to check the existing tickets and files first and never recreate what exists.
-
-Nothing resumes on its own. Only one project runs at a time.
+The gpt-5.4 price in `config.yaml` (used only if you switch a member to gpt-5.4) comes from a third-party listing. Check OpenAI's pricing page and update it.
 
 ---
 
-## 7. Tickets and the sprint dashboard
+## 10. Logs and tracing
 
-Each project has its own `sprint_tracker.xlsx` with four sheets:
-
-| Sheet | Contents |
-|---|---|
-| Tickets | ID, Type (Story/Task/FR/Bug), Title, Description, Parent, Assignee, Reporter, Status, Priority, Estimate, Logged hours, Sprint, dates |
-| Comments | Every comment: ticket, author, time, text |
-| WorkLog | Every hours entry: ticket, author, hours, note |
-| Dashboard | Rebuilt after each change: tickets by status, work by person (done, estimated, logged), tickets by type |
-
-`tracker.py` is the only file that touches Excel. To move to Google Sheets later, replace that one file and keep its function names.
+- **Local log:** `logs/ai_product.log.<YYYY-MM-DD>`. One line per event. A new file each day; files older than 14 days are deleted.
+- **LangSmith:** with `LANGSMITH_TRACING=true`, every model call and tool call is traced.
 
 ---
 
-## 8. Logs and tracing
+## 11. Configuration
 
-- **Local log:** `logs/ai_product.log.<YYYY-MM-DD>`. One line per event: time, project, event, agent, details. A new file starts each day. Files older than 14 days are deleted.
-- **LangSmith:** with `LANGSMITH_TRACING=true`, every model call and tool call is traced. Use it to see exactly what an agent was told and what it replied.
+**`config.yaml`:** team, models (default: gpt-5.4-mini for everyone; set the Engineering Manager and Tech Lead to `openai:gpt-5.4` for stronger planning and review), sprint capacity, max sprints, pricing, budget, loop guard, sandbox limits, tracker export, pull requests on/off, host and port.
 
----
-
-## 9. GitHub
-
-- This repository's `main` branch holds the **app's code**.
-- Each **project the team builds** is pushed to its own branch: `project/<project folder name>`. Projects never overwrite each other or `main`.
-- The manager pushes at the end of a run (`git_push`). Without `GITHUB_REPO_URL` and `GITHUB_TOKEN` in `.env`, the push is skipped and the code stays local.
-- The token is used only inside the push command. It is never written into git's config and is masked in any output.
-
----
-
-## 10. Configuration
-
-All settings live in `.env`. Start from `.env.example`.
+**`.env`** (start from `.env.example`):
 
 | Variable | Required | Purpose |
 |---|---|---|
 | `OPENAI_API_KEY` | Yes | Model access |
-| `MODEL` | No | Model for all agents. Default `openai:gpt-5.4`. Any LangChain `provider:model` string works. |
-| `LANGSMITH_TRACING`, `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT` | No | LangSmith tracing |
-| `REQUESTS_CA_BUNDLE`, `SSL_CERT_FILE` | Only behind a TLS-inspecting proxy | Trust the system certificates (see Troubleshooting) |
-| `GITHUB_REPO_URL`, `GITHUB_TOKEN` | No | Push each project to GitHub |
-
-Choosing a model: stronger models follow the team process far better. `gpt-4o` skipped steps in testing. `gpt-4.1-mini` is fine for quick, cheap tests.
+| `MODEL` | No | One model for every member (overrides `config.yaml`) |
+| `LANGSMITH_TRACING`, `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT` | No | Tracing |
+| `REQUESTS_CA_BUNDLE`, `SSL_CERT_FILE` | Behind a TLS-inspecting proxy | Trust the system certificates |
+| `GITHUB_REPO_URL`, `GITHUB_TOKEN` | No | Pull requests and push |
+| `GOOGLE_SERVICE_ACCOUNT_FILE`, `GOOGLE_SHEET_ID`, `TRACKER_EXPORT` | For Sheets | Google Sheets export |
+| `AI_TEAM_DATA` | No | Folder for `memory.sqlite`, `projects/`, `logs/` (default: app folder) |
+| `HOST`, `PORT` | No | Override the web address |
 
 ---
 
-## 11. Command line
-
-The web app is the main way in. The command line does the same work:
+## 12. Command line
 
 ```bash
-venv/bin/python main.py                      # new project from brd/sample_brd.md
-venv/bin/python main.py path/to/my_brd.md    # new project from your BRD
-venv/bin/python main.py --list               # all projects and their status
-venv/bin/python main.py --resume <name>      # continue a stopped project
+venv/bin/python main.py                          # new project from brd/sample_brd.md
+venv/bin/python main.py path/to/my_brd.md        # new project from your BRD
+venv/bin/python main.py --list                   # projects, status and cost
+venv/bin/python main.py --resume <name>          # continue a stopped project
+venv/bin/python main.py --change <name> cr.md     # change request (from a file) on a finished project
 ```
 
-Press Ctrl+C to stop. The command prints how to resume.
+Ctrl+C stops the run. It can be resumed later.
 
 ---
 
-## 12. File structure
+## 13. Docker
+
+```bash
+cp .env.example .env              # add your keys
+docker compose up --build         # then open http://localhost:8000
+```
+
+- The port is bound to `127.0.0.1` only.
+- Data lives in the `ai-team-data` volume.
+- The host's Docker socket is mounted so the app can start test sandboxes. That gives the container control of the host's Docker: run it only on your own machine.
+- Behind a TLS-inspecting proxy, copy its root certificate (or `/etc/ssl/certs/ca-certificates.crt`) to `extra-ca.crt` in this folder before building.
+
+---
+
+## 14. Tests and CI
+
+```bash
+venv/bin/python -m pytest -q      # no model calls, no cost
+venv/bin/ruff check .
+```
+
+| File | Covers |
+|---|---|
+| `tests/test_rules.py` | Every team rule, and the full ticket flow: start → test → commit → review → merge |
+| `tests/test_memory_and_tracker.py` | SQLite memory, tickets, sprints, exports |
+| `tests/test_agents.py` | Delegation, own memory, loop guard, stop and resume, cost, using a scripted fake model |
+| `tests/test_server.py` | API endpoints and localhost-only access |
+| `tests/test_sandbox.py` | The Docker sandbox (skipped without Docker) |
+
+Tests use a temporary data folder and never touch GitHub. GitHub Actions (`.github/workflows/ci.yml`) runs lint and tests on every push and pull request.
+
+---
+
+## 15. File structure
 
 ```
 ai_product_team/
-├── server.py            Web app: pages, upload, stop/resume, live WebSocket feed
-├── main.py              Runs a project: new (run_project) or resumed (resume_project). Also the CLI.
-├── agents.py            The five agents: prompts, tools, activity reporting
-├── tools.py             Ticket, approval and git tools, with the team rules
-├── tracker.py           Tickets in Excel (sprint_tracker.xlsx)
-├── memory.py            SQLite memory: checkpoints, projects, events
-├── project.py           One folder per BRD, and the Stop signal
+├── config.yaml          Team, models, sprints, pricing, limits: all settings
+├── config.py            Reads config.yaml and .env
+├── server.py            Web app: pages, API, live WebSocket feed
+├── main.py              Runs a project: new, resume, change request. Also the CLI.
+├── agents.py            Builds the team; ActivityMiddleware (events, cost, loop guard, Stop)
+├── prompts.py           One system prompt per kind of member
+├── tools.py             Ticket, sprint, approval, git and test tools, with the team rules
+├── tracker.py           Tickets, comments, measured time, sprints, test runs (SQLite)
+├── exporters.py         Export to Excel or Google Sheets
+├── gitops.py            Git repo, worktrees, branches, pull requests, merges, push
+├── sandbox.py           Runs tests in a locked-down Docker container
+├── memory.py            SQLite: checkpoints, projects, tickets, events, cost
+├── project.py           One folder per BRD, Stop signal
 ├── events.py            Every action → log file + database + browser
-├── static/index.html    The office view (one file: HTML, CSS, JavaScript)
-├── brd/sample_brd.md    A sample BRD to try
-├── requirements.txt     Python packages
-├── .env.example         Settings template
+├── static/index.html    The web app (one file: HTML, CSS, JavaScript)
+├── tests/               Pytest suite
+├── brd/sample_brd.md    A sample BRD
+├── Dockerfile, docker-compose.yml, .dockerignore
+├── .github/workflows/ci.yml
+├── requirements.txt, pyproject.toml, .env.example
 │
-├── .env                 Your secrets            (not in git)
-├── venv/                Python environment      (not in git)
-├── memory.sqlite        Agent memory            (not in git)
-├── projects/            Built projects          (not in git)
-└── logs/                Daily log files         (not in git)
+├── .env, venv/, memory.sqlite, projects/, logs/      (not in git)
 ```
 
 ---
 
-## 13. How the code works, step by step
+## 16. How the code works, step by step
 
-Follow one BRD from upload to report.
+**1. You drop a file.** `index.html` posts it to `POST /api/run`. `server.py` checks it and starts `main.run_project()` in a background thread.
 
-**1. You drop a file.** `index.html` sends it to `POST /api/run` in `server.py`. The server checks it is a non-empty `.md` or `.txt`, refuses if another project runs, and starts `main.run_project()` in a background thread.
+**2. A project is created.** `project.new_project()` makes the folder. `memory.add_project()` records it. The BRD is saved to `workspace/docs/brd.md`. `gitops.init_project_repo()` creates the repo on `project/<name>` and one worktree per builder.
 
-**2. A project is created.** `project.new_project()` makes `projects/<date>-<name>/`. `memory.add_project()` records it as `running`. `tracker.reset()` creates its Excel file. `tools.init_workspace()` creates its git repository on branch `project/<name>` and, if GitHub is set up, pulls `main` so the branch shares history with the repo. The BRD is saved to `workspace/docs/brd.md`.
+**3. The team is built.** `agents.build_team()` creates each member with `create_deep_agent()`: its model, prompt (`prompts.py`), tools (`tools.make_tools`), `ActivityMiddleware`, a `FilesystemBackend` (worktree or main checkout) and the SQLite checkpointer. Each non-manager is wrapped so it runs on its own saved thread, and handed to the manager as a subagent.
 
-**3. The team is built.** `agents.build_team()` creates the Engineering Manager with `create_deep_agent()`, passing:
-- the manager's prompt and tools (`tools.make_tools("Engineering Manager")`),
-- the four subagents, each with its own prompt, tools and middleware,
-- a `FilesystemBackend` rooted at the project's `workspace/`,
-- the SQLite checkpointer from `memory.py`.
+**4. The run starts.** `main._run()` calls `team.invoke()` with `thread_id = <project name>`.
 
-**4. The run starts.** `main._run()` calls `team.invoke()` with `thread_id = <project name>`. That id is how LangGraph finds the project's saved steps later.
+**5. Every step is reported and guarded.** `ActivityMiddleware`:
+- `before_model`: checks Stop, emits `thinking`.
+- `after_model`: adds cost, emits `cost` and `said`, checks the budget.
+- `wrap_tool_call`: loop guard, then `delegate`, `file` and `report_back` events.
 
-**5. Every step is reported.** Each agent carries an `ActivityMiddleware` (in `agents.py`):
-- `before_model` → a `thinking` event, and checks the Stop signal,
-- `wrap_tool_call` → a `delegate` event for `task`, a `file` event for file tools, and a `report_back` event when a subagent returns.
+Tools emit `ticket`, `board`, `sprint`, `standup`, `plan` and `tests` events.
 
-Ticket tools call `tools.log()`, which emits `ticket` and `board` events.
+**6. Events go three places.** `events.emit()` writes the log file, saves to `memory.sqlite`, and pushes to every browser over `/ws`.
 
-**6. Events go three places.** `events.emit()` writes a line to the daily log file, saves the event in `memory.sqlite`, and pushes it to every open browser through the WebSocket at `/ws`.
+**7. The office animates.** `index.html` turns each event into movement, bubbles, the board, the feed, the cost and the burndown.
 
-**7. The office animates.** `index.html` receives each event and turns it into movement, bubbles, the board and the feed (`handle()`). Each worker has a queue of walks, waits and actions, played in order. If a worker falls far behind, it skips ahead.
+**8. Rules hold.** A tool that would break a rule returns `Blocked: ...`. The agent reads it and corrects course.
 
-**8. Rules hold.** When an agent calls a tool such as `update_status`, the tool checks the rules from section 4 and returns `Blocked: ...` if one is broken. The agent reads that and corrects course.
+**9. The run ends.** The manager runs the final tests, writes the report, pushes. `main._run()` marks the project `finished` and emits `run_finished` with the cost.
 
-**9. The run ends.** The manager pushes the branch, writes `status_report.md`, and returns its report. `main._run()` marks the project `finished`, saves the report, and emits `run_finished`. The browser shows **Read the manager's report**.
-
-**Stop and resume.** **Stop** calls `POST /api/stop`, which sets `project.stop_event`. The next `ActivityMiddleware` check raises `StopRequested`, which ends `team.invoke()`. The last checkpoint is already saved. **Resume** calls `main.resume_project()`, which reopens the folder and calls `team.invoke()` again with the same `thread_id` and a message telling the manager to check what is done and continue.
+**Stop and resume.** **Stop** sets `project.stop_event`. The next middleware check raises `StopRequested`, which ends `team.invoke()`; the last checkpoint is already saved. **Resume** calls `team.invoke()` again on the same threads.
 
 ---
 
-## 14. Troubleshooting
+## 17. Troubleshooting
 
 | Problem | Cause | Fix |
 |---|---|---|
-| `SSL: CERTIFICATE_VERIFY_FAILED` for LangSmith or OpenAI | A corporate proxy (e.g. Zscaler) re-signs HTTPS traffic, and Python does not trust its certificate | Set `REQUESTS_CA_BUNDLE` and `SSL_CERT_FILE` to `/etc/ssl/certs/ca-certificates.crt` in `.env` |
-| The office stops moving for minutes | The model is slow, or an agent is stuck | Check the activity feed and today's log file. In LangSmith, look for the same tool call repeating. Press Stop, then Resume. |
-| `A project is already running` | Only one run at a time | Wait, or press Stop |
-| Resume button missing | The project finished, or never saved a step | Start a new project with the same BRD |
-| `Push skipped` in the report | GitHub not set up | Add `GITHUB_REPO_URL` and `GITHUB_TOKEN` to `.env` |
-| `Push failed` | Token expired, or it lacks write access | Create a fine-grained token with "Contents: read and write" on the repo |
-| Port 8000 in use | Another app uses it | Change the port at the bottom of `server.py` |
+| `SSL: CERTIFICATE_VERIFY_FAILED` | A corporate proxy re-signs HTTPS | Set `REQUESTS_CA_BUNDLE` and `SSL_CERT_FILE` to `/etc/ssl/certs/ca-certificates.crt` |
+| `Docker is not available` in test results | Docker not installed or not running | Start Docker. Check with `docker info`. |
+| The office stops moving for minutes | Slow model, or a stuck agent | Check the feed and today's log. Press Stop, then Resume. |
+| `Blocked by the loop guard` in the feed | An agent repeated the same call | It is told to change approach. If it persists, Stop and Resume. |
+| `A project is already running` | One run at a time | Wait, or Stop |
+| `GitHub could not merge the PR` | Conflict or branch protection | The Tech Lead sends it back for rework; check the PR on GitHub |
+| `Push failed` | Token expired or lacks access | Fine-grained token: Contents + Pull requests read/write |
+| `venv/bin/pip: bad interpreter` | The folder was moved | Delete `venv/`, recreate it |
+| Port 8000 in use | Another app | Set `PORT` in `.env` |
 
 ---
 
-## 15. Known limits
+## 18. Known limits
 
-- **One run at a time.** Parallel runs are not supported.
-- **Shared commits.** `git_commit` commits every changed file in the workspace, so one engineer's commit can include files the other engineer is still writing.
-- **FR tickets stay open.** FR tickets are not closed automatically when all their tasks are Done.
-- **Resume granularity.** Resume restarts from the manager's last saved step, so a subagent's half-finished delegation runs again (it checks existing tickets and files first).
-- **Code is not executed.** Agents write tests but cannot run them.
-- **Hours are estimates.** Agents log realistic hours for the work, not real time.
-- **Cost.** A full run makes many model calls. Use a cheaper model while experimenting.
+- **One run at a time.**
+- **Python projects.** The sandbox runs pytest only.
+- **Resume granularity.** A brief cut off mid-way continues from the member's last saved step.
+- **Cost.** A full run makes many model calls. Set a `budget_usd` in `config.yaml` to cap it.
