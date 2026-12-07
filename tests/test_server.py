@@ -48,3 +48,11 @@ def test_download_zip_has_the_project_code(proj):
     names = zipfile.ZipFile(io.BytesIO(r.content)).namelist()
     assert f"{proj.name}/docs/brd.md" in names
     assert not any("/.git/" in n for n in names)
+
+
+def test_tests_never_reach_github():
+    """main.py loads .env; the test setup must still keep GitHub off."""
+    import gitops
+    import main  # noqa: F401  (runs load_dotenv)
+
+    assert not gitops.github_on()

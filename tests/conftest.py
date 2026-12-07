@@ -7,9 +7,10 @@ from pathlib import Path
 
 # Must happen before any app module is imported.
 os.environ["AI_TEAM_DATA"] = tempfile.mkdtemp(prefix="ai-team-test-")
-os.environ.pop("GITHUB_TOKEN", None)
-os.environ.pop("GITHUB_REPO_URL", None)
-os.environ.pop("MODEL", None)
+# Set to empty, never just removed: main.py calls load_dotenv(), which fills in any variable
+# that is missing from .env, and would put the real GitHub token back.
+for var in ("GITHUB_TOKEN", "GITHUB_REPO_URL", "MODEL", "GOOGLE_SERVICE_ACCOUNT_FILE", "GOOGLE_SHEET_ID"):
+    os.environ[var] = ""
 os.environ["TRACKER_EXPORT"] = "excel"
 os.environ["LANGSMITH_TRACING"] = "false"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
